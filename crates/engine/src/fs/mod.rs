@@ -1,0 +1,54 @@
+//! The storage abstraction and its implementations.
+use crate::{Entry, Error, ErrorCode, RelPath, Result, Space};
+use std::io::{Read, Seek, Write};
+
+pub mod local;
+
+pub trait ReadStream: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadStream for T {}
+
+/// A file being written. Dropping it without [`WriteStream::finish`] leaves an incomplete
+/// file behind: the caller removes it.
+pub trait WriteStream: Write + Seek + Send {
+    /// Flushes everything to the storage and closes. Write errors that were delayed are
+    /// reported here, so data is only safe once this returned `Ok`.
+    fn finish(self: Box<Self>) -> Result<()>;
+}
+
+/// A disk or a share. All calls block; implementations are used from several threads.
+///
+/// Symbolic links are never followed: `stat` and `list` describe the link itself, and
+/// `remove_file` removes the link.
+pub trait Volume: Send + Sync {
+    fn space(&self) -> Result<Space>;
+    /// Entries of a folder, without `.` and `..`, in any order.
+    fn list(&self, dir: &RelPath) -> Result<Vec<Entry>>;
+    fn stat(&self, path: &RelPath) -> Result<Entry>;
+    fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>>;
+    /// Creates a file. Fails with `AlreadyExists` if the name is taken: replacing is
+    /// always an explicit decision taken above.
+    fn create_new(&self, file: &RelPath) -> Result<Box<dyn WriteStream>>;
+    /// Fails with `AlreadyExists` if the name is taken. The parent must exist.
+    fn create_dir(&self, dir: &RelPath) -> Result<()>;
+    /// Renames or moves inside the volume. Never replaces: `AlreadyExists`. Changing only
+    /// the case of a name is allowed.
+    fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()>;
+    fn remove_file(&self, file: &RelPath) -> Result<()>;
+    /// Removes an empty folder: `NotEmpty` otherwise.
+    fn remove_dir(&self, dir: &RelPath) -> Result<()>;
+    fn set_modified(&self, path: &RelPath, unix_ms: i64) -> Result<()>;
+    /// Whether [`Volume::trash`] works here.
+    fn has_trash(&self) -> bool {
+        false
+    }
+    /// Sends a file or a folder to the system trash.
+    fn trash(&self, _path: &RelPath) -> Result<()> {
+        Err(Error::new(ErrorCode::Unsupported, "no trash on this storage"))
+    }
+    /// Whether new names must follow the Windows rules (see [`crate::path::check_new_name`]).
+    fn windows_names(&self) -> bool;
+    /// The path in the local file system, if there is one.
+    fn local_path(&self, _path: &RelPath) -> Option<std::path::PathBuf> {
+        None
+    }
+}
