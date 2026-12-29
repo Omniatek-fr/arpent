@@ -1,4 +1,8 @@
 //! The SMB servers: known, found on the network, connected.
+//!
+//! Locks are taken in this order: `Slot::turn`, then `publishing` or `stored`, then `slots`.
+//! Nothing waits for the network, the keyring or the interface while `slots` is held.
+use crate::core::lock;
 use arpent_engine::{
     Error, ErrorCode, Location, LocationKind, Result, Space, Task, Volume,
     credentials::{CredentialStore, StoredCredentials},
@@ -47,7 +51,11 @@ pub struct Server {
     pub state: ServerState,
     pub access: ServerAccess,
     pub username: Option<String>,
-    /// The name now answers at another address. See [`Credentials::address`].
+    /// Where discovery last saw this name, when it is not the address in use.
+    ///
+    /// Anybody on the network can announce any name. A password only goes to the address it
+    /// was typed for: to go to this one, the user must have seen it. See
+    /// [`Credentials::address`].
     pub seen_at: Option<String>,
     pub shares: Vec<Location>,
     pub error: Option<Error>,
@@ -67,15 +75,44 @@ pub struct Credentials {
 
 struct Slot {
     view: Server,
-    /// Where discovery last saw this name, when it is not the address in use.
-    ///
-    /// Anybody on the network can announce any name. A saved password only goes to the
-    /// address it was typed for: at a new address, the user is asked again.
-    seen_at: Option<String>,
     connection: Option<SmbServer>,
     volumes: HashMap<String, Arc<SmbVolume>>,
     /// Kept for the reconnections of this session when the user did not want it saved.
     session: Option<StoredCredentials>,
+    /// Changes with each new connection or address: an attempt that began before says
+    /// nothing any more about this server.
+    generation: u64,
+    /// Held by an attempt without typed credentials: one at a time is enough.
+    turn: Arc<Mutex<()>>,
+}
+
+/// What an attempt to connect starts from.
+struct Attempt {
+    view: Server,
+    session: Option<StoredCredentials>,
+    generation: u64,
+    address: String,
+    typed: bool,
+}
+
+struct SignedIn {
+    opened: Opened,
+    access: ServerAccess,
+    username: Option<String>,
+    session: Option<StoredCredentials>,
+    not_saved: Option<Error>,
+}
+
+struct Refused {
+    error: Error,
+    /// The account itself was not refused: it is tried again the next time.
+    keep_account: bool,
+}
+
+impl From<Error> for Refused {
+    fn from(error: Error) -> Self {
+        Self { error, keep_account: false }
+    }
 }
 
 pub struct Servers {
@@ -85,6 +122,8 @@ pub struct Servers {
     keyring: CredentialStore,
     /// The shares as they were last seen, to show a server that is off.
     shares_file: PathBuf,
+    /// Held while emitting, so that the interface never receives an older list after a newer.
+    publishing: Mutex<()>,
     emit: Box<dyn Fn(Vec<Server>) + Send + Sync>,
 }
 
@@ -115,30 +154,37 @@ impl Servers {
                 (s.id.clone(), Slot::new(view))
             })
             .collect();
-        Self { slots: Mutex::new(slots), stored: Mutex::new(stored), store, keyring, shares_file, emit: Box::new(emit) }
+        Self {
+            slots: Mutex::new(slots),
+            stored: Mutex::new(stored),
+            store,
+            keyring,
+            shares_file,
+            publishing: Mutex::default(),
+            emit: Box::new(emit),
+        }
     }
 
     fn slots(&self) -> MutexGuard<'_, BTreeMap<String, Slot>> {
-        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.slots)
     }
 
     fn stored(&self) -> MutexGuard<'_, Stored> {
-        self.stored.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.stored)
     }
 
     pub fn list(&self) -> Vec<Server> {
         self.slots().values().map(|s| s.view.clone()).collect()
     }
 
-    fn publish(&self) {
-        (self.emit)(self.list());
+    /// Whether the server of this share was not forgotten.
+    pub fn knows(&self, location: &str) -> bool {
+        server_of(location).is_some_and(|id| self.slots().contains_key(id))
     }
 
-    fn update(&self, id: &str, change: impl FnOnce(&mut Slot)) {
-        if let Some(slot) = self.slots().get_mut(id) {
-            change(slot);
-        }
-        self.publish();
+    fn publish(&self) {
+        let _order = lock(&self.publishing);
+        (self.emit)(self.list());
     }
 
     // --- Settings, in the same file as the servers ---
@@ -153,16 +199,18 @@ impl Servers {
         self.store.save(&stored)
     }
 
-    fn remember(&self, view: &Server) {
-        let saved = SavedServer {
-            id: view.id.clone(),
-            name: view.name.clone(),
-            address: view.address.clone(),
-            manual: view.manual,
-            guest: view.access == ServerAccess::Guest,
-            username: (view.access == ServerAccess::Saved).then(|| view.username.clone()).flatten(),
-        };
+    /// Writes what is known of a server, unless it was forgotten meanwhile.
+    fn remember(&self, id: &str) {
         let mut stored = self.stored();
+        let Ok(view) = self.view(id) else { return };
+        let saved = SavedServer {
+            guest: view.access == ServerAccess::Guest,
+            username: view.username.filter(|_| view.access == ServerAccess::Saved),
+            id: view.id,
+            name: view.name,
+            address: view.address,
+            manual: view.manual,
+        };
         match stored.servers.iter_mut().find(|s| s.id == saved.id) {
             Some(s) => *s = saved,
             None => stored.servers.push(saved),
@@ -170,7 +218,6 @@ impl Servers {
         if let Err(e) = self.store.save(&stored) {
             log::error!("settings could not be saved: {e}");
         }
-        drop(stored);
         let shares: HashMap<String, Vec<Location>> =
             self.slots().iter().map(|(id, s)| (id.clone(), s.view.shares.clone())).collect();
         if let Err(e) =
@@ -186,7 +233,7 @@ impl Servers {
         discovery::discover(DISCOVERY_TIME, &|found| self.found(found), &Task::new())
     }
 
-    fn found(&self, found: FoundServer) {
+    pub fn found(&self, found: FoundServer) {
         let Some(address) = found.addresses.first().map(|ip| join_port(ip, found.port)) else { return };
         let known: Vec<String> = found.addresses.iter().map(|ip| join_port(ip, found.port)).collect();
         let id = found.name.trim_end_matches(".local").to_lowercase();
@@ -200,14 +247,16 @@ impl Servers {
                 Some(slot) => {
                     let moved = !known.contains(&slot.view.address)
                         && slot.view.address.to_lowercase().trim_end_matches(".local") != id;
-                    slot.seen_at = moved.then_some(address);
+                    let seen_at = moved.then_some(address);
                     // It answers again.
-                    if slot.view.state == ServerState::Offline {
+                    let is_back = slot.view.state == ServerState::Offline;
+                    if is_back {
                         slot.view.state = ServerState::Idle;
                         slot.view.error = None;
-                    } else {
+                    } else if slot.view.seen_at == seen_at {
                         return;
                     }
+                    slot.view.seen_at = seen_at;
                 }
                 None => {
                     let view = new_view(&id, &found.name, &address, false, ServerAccess::Unknown, None);
@@ -226,27 +275,27 @@ impl Servers {
             (Err(_), None) => host.clone(),
         };
         let id = address.to_lowercase().trim_end_matches(".local").to_owned();
+        // Such a text says where to go. A machine that announces it as its name is not there.
+        let is_exact = host.contains(':') || (host.contains('.') && !host.to_lowercase().ends_with(".local"));
         let key = {
             let mut slots = self.slots();
-            let same =
-                slots.iter().find(|(key, s)| **key == id || s.view.address == address).map(|(key, _)| key.clone());
-            let key = same.unwrap_or_else(|| {
-                let view = new_view(&id, &host, &address, true, ServerAccess::Unknown, None);
-                slots.insert(id.clone(), Slot::new(view));
-                id
-            });
-            if let Some(slot) = slots.get_mut(&key) {
-                slot.view.manual = true;
+            let there = slots.iter().find(|(_, s)| s.view.address.eq_ignore_ascii_case(&address));
+            let key = there.map_or(id, |(key, _)| key.clone());
+            let slot = slots
+                .entry(key.clone())
+                .or_insert_with(|| Slot::new(new_view(&key, &host, &address, true, ServerAccess::Unknown, None)));
+            if is_exact && !slot.view.address.eq_ignore_ascii_case(&address) {
+                slot.move_to(address);
             }
+            slot.view.manual = true;
             key
         };
         // The outcome is in the state of the server: a server that is off is added too.
         if let Err(e) = self.connect(&key, None) {
             log::info!("{key}: {e}");
         }
-        let view = self.view(&key)?;
-        self.remember(&view);
-        Ok(view)
+        self.remember(&key);
+        self.view(&key)
     }
 
     pub fn forget(&self, id: &str) -> Result<()> {
@@ -272,106 +321,166 @@ impl Servers {
 
     /// Without credentials: those of the session, the saved ones, then guest.
     pub fn connect(&self, id: &str, typed: Option<Credentials>) -> Result<Server> {
-        let (view, session, seen_at) = {
+        let (turn, waiting) = {
+            let slots = self.slots();
+            let slot = slots.get(id).ok_or_else(|| unknown(id))?;
+            (slot.turn.clone(), slot.view.state == ServerState::Connecting)
+        };
+        // Typed credentials do not wait: the other attempt can last as long as the keyring
+        // asks to be unlocked.
+        let _turn = typed.is_none().then(|| lock(&turn));
+        let mut attempt = {
             let mut slots = self.slots();
             let slot = slots.get_mut(id).ok_or_else(|| unknown(id))?;
+            if typed.is_none() {
+                if slot.connection.is_some() {
+                    return Ok(slot.view.clone());
+                }
+                // The attempt that this one waited for answers for both.
+                if let Some(e) = &slot.view.error
+                    && waiting
+                    && slot.view.state != ServerState::Connecting
+                {
+                    return Err(e.clone());
+                }
+            }
+            let attempt = Attempt {
+                view: slot.view.clone(),
+                session: slot.session.clone(),
+                generation: slot.generation,
+                address: slot.view.address.clone(),
+                typed: typed.is_some(),
+            };
             slot.view.state = ServerState::Connecting;
             slot.view.error = None;
-            (slot.view.clone(), slot.session.clone(), slot.seen_at.clone())
+            attempt
         };
         self.publish();
+        if let Some(seen) = &attempt.view.seen_at {
+            let goes_there = match &typed {
+                Some(c) => c.address.as_ref() == Some(seen),
+                None => !attempt.has_account() && !answers(&attempt.address),
+            };
+            if goes_there {
+                attempt.address = seen.clone();
+            }
+        }
+        let result = self.sign_in(id, &attempt, typed);
+        let result = self.conclude(id, attempt, result);
+        self.publish();
+        result?;
+        self.remember(id);
+        self.view(id)
+    }
 
-        // Typing the password again is what allows a new address.
-        let has_secret = session.is_some() || view.access == ServerAccess::Saved;
-        let address = match &seen_at {
-            Some(seen) if (typed.is_some() || !has_secret) && !answers(&view.address) => seen.clone(),
-            _ => view.address.clone(),
+    fn sign_in(&self, id: &str, attempt: &Attempt, typed: Option<Credentials>) -> Result<SignedIn, Refused> {
+        let name = &attempt.view.name;
+        let is_saved = !attempt.typed && attempt.view.access == ServerAccess::Saved;
+        let remember = typed.as_ref().is_some_and(|c| c.remember);
+        let credentials = match typed {
+            Some(c) => Some(StoredCredentials { username: c.username, password: c.password }),
+            None if attempt.session.is_some() => attempt.session.clone(),
+            // Without the keyring, the password has to be typed. Going on as a guest would
+            // make the application forget the account.
+            None if is_saved => match self.keyring.load(id) {
+                Ok(Some(c)) => Some(c),
+                Ok(None) => return Err(Error::new(ErrorCode::AuthRequired, "no saved password").at(name).into()),
+                Err(e) => {
+                    let keep_account = e.code == ErrorCode::KeyringUnavailable;
+                    return Err(Refused {
+                        error: Error::new(ErrorCode::AuthRequired, e.detail).at(name),
+                        keep_account,
+                    });
+                }
+            },
+            None => None,
         };
-        let mut access = ServerAccess::Guest;
-        let mut username = None;
+        let login = match &credentials {
+            Some(c) => SmbLogin::User(SmbCredentials::new(c.username.clone(), c.password.clone())),
+            None => SmbLogin::Guest,
+        };
+        let opened = open(&attempt.address, login).map_err(|e| match (e.code, &attempt.view.seen_at) {
+            // Only the user can allow the new address.
+            (ErrorCode::Unreachable, Some(seen)) if !attempt.typed && attempt.has_account() => {
+                let error = Error::new(ErrorCode::AuthRequired, format!("{name} is now at {seen}"));
+                Refused { error, keep_account: true }
+            }
+            // `Io`: Windows answers "invalid parameter" to a guest it does not want.
+            (ErrorCode::BadCredentials | ErrorCode::AccessDenied | ErrorCode::Io, _) if credentials.is_none() => {
+                Error::new(ErrorCode::AuthRequired, e.detail).at(name).into()
+            }
+            _ => e.into(),
+        })?;
+        let mut access = match &credentials {
+            None => ServerAccess::Guest,
+            Some(_) if is_saved => ServerAccess::Saved,
+            Some(_) => ServerAccess::Session,
+        };
         let mut not_saved = None;
-        let result = (|| {
-            let login = match typed {
-                Some(c) => Some((StoredCredentials { username: c.username, password: c.password }, c.remember, true)),
-                None => match session {
-                    Some(c) => Some((c, false, false)),
-                    None if view.access == ServerAccess::Saved => {
-                        // Without the keyring, the password has to be typed.
-                        let saved = self.keyring.load(id).unwrap_or_else(|e| {
-                            log::warn!("{e}");
-                            None
-                        });
-                        saved.map(|c| (c, false, false))
-                    }
-                    None => None,
-                },
-            };
-            let Some((credentials, remember, is_new)) = login else {
-                return open(&address, SmbLogin::Guest).map_err(|e| match e.code {
-                    // `Io`: Windows answers "invalid parameter" to a guest it does not want.
-                    ErrorCode::BadCredentials | ErrorCode::AccessDenied | ErrorCode::Io => {
-                        Error::new(ErrorCode::AuthRequired, e.detail).at(&view.name)
-                    }
-                    _ => e,
-                });
-            };
-            username = Some(credentials.username.clone());
-            access =
-                if view.access == ServerAccess::Saved && !is_new { ServerAccess::Saved } else { ServerAccess::Session };
-            let login = SmbLogin::User(SmbCredentials::new(credentials.username.clone(), credentials.password.clone()));
-            let opened = open(&address, login).map_err(|e| match &seen_at {
-                Some(seen) if !is_new && e.code == ErrorCode::Unreachable => {
-                    Error::new(ErrorCode::AuthRequired, format!("{} is now at {seen}", view.name))
-                }
-                _ => e,
-            })?;
-            if remember {
-                match self.keyring.save(id, &credentials) {
-                    Ok(()) => access = ServerAccess::Saved,
-                    Err(e) => not_saved = Some(e),
-                }
+        if let Some(c) = credentials.as_ref().filter(|_| remember) {
+            match self.keyring.save(id, c) {
+                Ok(()) => access = ServerAccess::Saved,
+                Err(e) => not_saved = Some(e),
             }
-            if let Some(slot) = self.slots().get_mut(id) {
-                slot.session = (access == ServerAccess::Session).then_some(credentials);
+            // `forget` removes the server first, then the password.
+            if self.view(id).is_err()
+                && let Err(e) = self.keyring.delete(id)
+            {
+                log::error!("the password of a forgotten server stays in the keyring: {e}");
             }
-            Ok(opened)
-        })();
+        }
+        let username = credentials.as_ref().map(|c| c.username.clone());
+        let session = credentials.filter(|_| access == ServerAccess::Session);
+        Ok(SignedIn { opened, access, username, session, not_saved })
+    }
 
+    /// Gives its new state to the server.
+    fn conclude(&self, id: &str, attempt: Attempt, result: Result<SignedIn, Refused>) -> Result<()> {
+        let mut slots = self.slots();
+        let slot = slots.get_mut(id).ok_or_else(|| unknown(id))?;
+        let is_late = slot.generation != attempt.generation;
         match result {
-            Ok(Opened { connection, volumes, mut shares }) => {
+            // What the user typed wins over an attempt that nobody asked for.
+            Ok(_) if is_late && !attempt.typed => Ok(()),
+            Ok(SignedIn { opened, access, username, session, not_saved }) => {
+                let mut shares = opened.shares;
                 for share in &mut shares {
                     share.id = share_id(id, &share.label);
-                    share.address = format!(r"\\{}\{}", view.name, share.label);
+                    share.address = format!(r"\\{}\{}", slot.view.name, share.label);
                     share.space_group = share.space_group.take().map(|g| format!("smb:{id}:{g}"));
                 }
-                self.update(id, |slot| {
-                    slot.view.address = address;
-                    slot.view.state = ServerState::Connected;
-                    slot.view.access = access;
-                    slot.view.username = username;
-                    slot.view.shares = shares;
-                    slot.view.error = not_saved;
-                    slot.connection = Some(connection);
-                    slot.volumes = volumes;
-                });
-                let view = self.view(id)?;
-                self.remember(&view);
-                Ok(view)
+                slot.view.address = attempt.address;
+                slot.view.seen_at = None;
+                slot.view.state = ServerState::Connected;
+                slot.view.access = access;
+                slot.view.username = username;
+                slot.view.shares = shares;
+                slot.view.error = not_saved;
+                slot.connection = Some(opened.connection);
+                slot.volumes = opened.volumes;
+                slot.session = session;
+                slot.generation += 1;
+                Ok(())
             }
-            Err(e) => {
-                self.update(id, |slot| {
-                    slot.connection = None;
-                    slot.volumes.clear();
-                    let refused = matches!(e.code, ErrorCode::AuthRequired | ErrorCode::BadCredentials);
-                    slot.view.state =
-                        if e.code == ErrorCode::Unreachable { ServerState::Offline } else { ServerState::Idle };
-                    if refused {
-                        slot.session = None;
-                        slot.view.access = ServerAccess::Required;
-                    }
-                    slot.view.error = Some(e.clone());
-                });
-                Err(e)
+            Err(_) if is_late && !attempt.typed && slot.connection.is_some() => Ok(()),
+            Err(Refused { error, .. }) if is_late => Err(error),
+            Err(Refused { error, keep_account }) => {
+                let is_off = error.code == ErrorCode::Unreachable;
+                // A typing error says nothing about the connection that works.
+                let still_works =
+                    attempt.typed && slot.connection.is_some() && !(is_off && attempt.address == slot.view.address);
+                if still_works {
+                    slot.view.state = ServerState::Connected;
+                    slot.view.error = attempt.view.error;
+                    return Err(error);
+                }
+                slot.disconnect(if is_off { ServerState::Offline } else { ServerState::Idle }, &error);
+                let refused = matches!(error.code, ErrorCode::AuthRequired | ErrorCode::BadCredentials);
+                if refused && !keep_account && !attempt.typed {
+                    slot.session = None;
+                    slot.view.access = ServerAccess::Required;
+                }
+                Err(error)
             }
         }
     }
@@ -380,17 +489,22 @@ impl Servers {
     pub fn volume(&self, location: &str) -> Result<Arc<dyn Volume>> {
         let (id, share) = split_id(location)?;
         for attempt in 0..2 {
-            let connection = {
+            let (connection, generation) = {
                 let slots = self.slots();
                 let slot = slots.get(id).ok_or_else(|| unknown(id))?;
                 if let Some(v) = slot.volumes.get(share) {
                     return Ok(v.clone());
                 }
-                slot.connection.clone()
+                (slot.connection.clone(), slot.generation)
             };
             if let Some(connection) = connection {
-                let volume = Arc::new(connection.volume(share)?);
-                if let Some(slot) = self.slots().get_mut(id) {
+                let volume = connection.volume(share).inspect_err(|e| {
+                    if e.code == ErrorCode::Unreachable {
+                        self.went_off(id, e, |slot| slot.generation == generation);
+                    }
+                })?;
+                let volume = Arc::new(volume);
+                if let Some(slot) = self.slots().get_mut(id).filter(|s| s.generation == generation) {
                     slot.volumes.insert(share.to_owned(), volume.clone());
                 }
                 return Ok(volume);
@@ -402,27 +516,47 @@ impl Servers {
         Err(Error::new(ErrorCode::Unreachable, "not connected").at(location))
     }
 
+    /// To call when `volume`, obtained for this location, cannot reach its server although it
+    /// tried to connect again: the server is off, or has another address.
+    pub fn lost(&self, location: &str, volume: &Arc<dyn Volume>, e: &Error) {
+        let Ok((id, share)) = split_id(location) else { return };
+        self.went_off(id, e, |slot| {
+            slot.volumes.get(share).is_some_and(|v| std::ptr::addr_eq(Arc::as_ptr(v), Arc::as_ptr(volume)))
+        });
+    }
+
+    fn went_off(&self, id: &str, e: &Error, is_current: impl FnOnce(&Slot) -> bool) {
+        match self.slots().get_mut(id) {
+            Some(slot) if slot.connection.is_some() && is_current(slot) => slot.disconnect(ServerState::Offline, e),
+            _ => return,
+        }
+        self.publish();
+    }
+
     /// Reads the capacities again, after something changed.
     pub fn refresh_spaces(&self) {
-        let volumes: Vec<(String, Vec<NamedVolume>)> = self
+        let servers: Vec<(String, u64, Vec<NamedVolume>)> = self
             .slots()
             .iter()
-            .filter(|(_, s)| s.view.state == ServerState::Connected)
-            .map(|(id, s)| (id.clone(), s.volumes.iter().map(|(n, v)| (n.clone(), v.clone())).collect()))
+            .filter(|(_, s)| s.connection.is_some())
+            .map(|(id, s)| (id.clone(), s.generation, s.volumes.iter().map(|(n, v)| (n.clone(), v.clone())).collect()))
             .collect();
         std::thread::scope(|scope| {
-            for (id, volumes) in &volumes {
+            for (id, generation, volumes) in &servers {
                 scope.spawn(move || {
-                    let spaces: HashMap<&str, Result<Space>> =
-                        volumes.iter().map(|(name, v)| (name.as_str(), v.space())).collect();
-                    if let Some(slot) = self.slots().get_mut(id) {
-                        if spaces.values().any(|r| r.as_ref().is_err_and(|e| e.code == ErrorCode::Unreachable)) {
-                            slot.view.state = ServerState::Offline;
-                            slot.connection = None;
-                            slot.volumes.clear();
+                    let mut spaces: HashMap<&str, Space> = HashMap::new();
+                    for (name, volume) in volumes {
+                        match volume.space() {
+                            Ok(space) => drop(spaces.insert(name, space)),
+                            Err(e) if e.code == ErrorCode::Unreachable => {
+                                return self.went_off(id, &e, |slot| slot.generation == *generation);
+                            }
+                            Err(e) => log::info!("{id}/{name}: {e}"),
                         }
+                    }
+                    if let Some(slot) = self.slots().get_mut(id) {
                         for share in &mut slot.view.shares {
-                            if let Some(Ok(space)) = spaces.get(share.label.as_str()) {
+                            if let Some(space) = spaces.get(share.label.as_str()) {
                                 share.space = Some(*space);
                             }
                         }
@@ -434,9 +568,32 @@ impl Servers {
     }
 }
 
+impl Attempt {
+    /// Somebody signed in to this server, or has to: nothing must go to another address
+    /// without a question, not even as a guest.
+    fn has_account(&self) -> bool {
+        self.session.is_some()
+            || matches!(self.view.access, ServerAccess::Saved | ServerAccess::Session | ServerAccess::Required)
+    }
+}
+
 impl Slot {
     fn new(view: Server) -> Self {
-        Self { view, seen_at: None, connection: None, volumes: HashMap::new(), session: None }
+        Self { view, connection: None, volumes: HashMap::new(), session: None, generation: 0, turn: Arc::default() }
+    }
+
+    fn disconnect(&mut self, state: ServerState, e: &Error) {
+        self.view.state = state;
+        self.view.error = Some(e.clone());
+        self.connection = None;
+        self.volumes.clear();
+    }
+
+    /// Another machine: nothing known about the previous one applies to it.
+    fn move_to(&mut self, address: String) {
+        let old = &self.view;
+        let view = new_view(&old.id, &old.name, &address, old.manual, ServerAccess::Unknown, None);
+        *self = Self { generation: self.generation + 1, turn: self.turn.clone(), ..Self::new(view) };
     }
 }
 
@@ -567,7 +724,13 @@ fn share_id(server: &str, share: &str) -> String {
 }
 
 fn split_id(location: &str) -> Result<(&str, &str)> {
-    location.strip_prefix("smb:").and_then(|s| s.split_once('/')).ok_or_else(|| unknown(location))
+    // From the end: the name that a server announces can contain a `/`, that of a share cannot.
+    location.strip_prefix("smb:").and_then(|s| s.rsplit_once('/')).ok_or_else(|| unknown(location))
+}
+
+/// The server of a share. `None` for a local disk.
+pub fn server_of(location: &str) -> Option<&str> {
+    split_id(location).ok().map(|(server, _)| server)
 }
 
 pub fn unknown(what: &str) -> Error {

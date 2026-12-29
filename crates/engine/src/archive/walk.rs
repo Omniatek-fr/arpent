@@ -14,8 +14,13 @@ pub(super) struct FileItem {
     pub size: u64,
 }
 
+const ALIAS: &str = "the server hides the real name, which would be lost";
+
 /// Lists everything under `dir`, without following links.
 pub(super) fn walk(vol: &dyn Volume, dir: &RelPath, task: &Task) -> Result<Tree> {
+    if dir.file_name().is_some_and(|name| vol.is_alias(name)) {
+        return Err(Error::new(ErrorCode::InvalidName, ALIAS).at(dir));
+    }
     let mut tree = Tree { files: Vec::new(), folders: Vec::new(), skipped: Vec::new() };
     let mut todo = vec![(dir.clone(), vol.stat(dir)?.modified)];
     while let Some((folder, modified)) = todo.pop() {
@@ -38,6 +43,10 @@ pub(super) fn walk(vol: &dyn Volume, dir: &RelPath, task: &Task) -> Result<Tree>
             };
             if !entry.addressable {
                 skip(ErrorCode::InvalidName, "the name is not valid Unicode");
+                continue;
+            }
+            if vol.is_alias(&entry.name) {
+                skip(ErrorCode::InvalidName, ALIAS);
                 continue;
             }
             let Ok(path) = folder.join(&entry.name) else {

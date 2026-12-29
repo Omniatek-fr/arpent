@@ -1,16 +1,18 @@
 //! What the interface can ask, without anything of Tauri: the commands only forward.
 use crate::{
     jobs::{ArchiveResult, Job, JobKind, Jobs, Output},
-    servers::{Servers, same_disk, unknown},
+    opened,
+    servers::{Servers, same_disk, server_of, unknown},
 };
 use arpent_engine::{
     Entry, EntryKind, Error, ErrorCode, Location, LocationKind, RelPath, Result, Target, Task, Volume,
     archive::{self, ArchiveFormat, ArchivePlan},
     credentials::CredentialStore,
+    fs::local::LocalVolume,
     locations,
     ops::{self, Conflict, DeleteMode, TransferCheck},
     path::check_new_name,
-    scan::{self, Category, CategoryStat, FileHit, ScanInfo, ScanTree, Tile},
+    scan::{self, CategoryStat, FileHit, ScanInfo, ScanTree, Tile},
     settings::Store,
 };
 use serde::{Deserialize, Serialize};
@@ -18,8 +20,7 @@ use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
     fs,
     hash::{Hash, Hasher},
-    io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -56,7 +57,7 @@ pub enum TransferKind {
 pub struct Folders {
     /// Scans and the last known shares.
     pub data: PathBuf,
-    /// Files of the shares that were opened. Emptied at each start.
+    /// Files of the shares that were opened. Cleaned at each start.
     pub cache: PathBuf,
 }
 
@@ -66,6 +67,9 @@ struct Scan {
     dirty: AtomicBool,
 }
 
+/// A folder, and names in it.
+type Change = (RelPath, Vec<String>);
+
 pub struct Core {
     pub servers: Servers,
     pub jobs: Jobs,
@@ -73,10 +77,14 @@ pub struct Core {
     local: Mutex<HashMap<String, Arc<dyn Volume>>>,
     /// `None`: there is no saved scan either.
     scans: Mutex<HashMap<String, Option<Arc<Scan>>>>,
+    /// What changed in each location that is being scanned: the scan may have read it before.
+    changes: Mutex<HashMap<String, Vec<Change>>>,
+    /// Held while the files of the scans are written or removed.
+    saving: Mutex<()>,
     open_path: Box<dyn Fn(PathBuf) -> Result<()> + Send + Sync>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -88,14 +96,12 @@ impl Core {
         on_servers: impl Fn(Vec<crate::servers::Server>) + Send + Sync + 'static,
         open_path: impl Fn(PathBuf) -> Result<()> + Send + Sync + 'static,
     ) -> Arc<Self> {
-        for folder in [folders.data.join("scans"), folders.cache.join("open")] {
-            if folder.ends_with("open") {
-                let _ = fs::remove_dir_all(&folder);
-            }
-            if let Err(e) = fs::create_dir_all(&folder) {
-                log::error!("{}: {e}", folder.display());
+        for (parent, name) in [(&folders.data, "scans"), (&folders.cache, "open")] {
+            if let Err(e) = create_private_dir(parent).and_then(|()| fs::create_dir_all(parent.join(name))) {
+                log::error!("{}: {e}", parent.display());
             }
         }
+        opened::clean(&folders.cache.join("open"));
         let shares_file = folders.data.join("shares.json");
         let core = Arc::new(Self {
             servers: Servers::new(settings, CredentialStore::new("Arpent"), shares_file, on_servers),
@@ -103,6 +109,8 @@ impl Core {
             folders,
             local: Mutex::default(),
             scans: Mutex::default(),
+            changes: Mutex::default(),
+            saving: Mutex::default(),
             open_path: Box::new(open_path),
         });
         let weak = Arc::downgrade(&core);
@@ -153,7 +161,12 @@ impl Core {
     // --- Files ---
 
     pub fn list(&self, target: &Target) -> Result<Vec<ListedEntry>> {
-        let entries = self.volume(&target.location)?.list(&target.path)?;
+        let volume = self.volume(&target.location)?;
+        let entries = volume.list(&target.path).inspect_err(|e| {
+            if e.code == ErrorCode::Unreachable {
+                self.servers.lost(&target.location, &volume, e);
+            }
+        })?;
         let totals = self.scan(&target.location).and_then(|s| read(&s.tree).children(&target.path)).unwrap_or_default();
         Ok(entries
             .into_iter()
@@ -178,6 +191,8 @@ impl Core {
         check_new_name(new_name, volume.windows_names())?;
         let to = parent.join(new_name)?;
         volume.rename(&target.path, &to)?;
+        let names = target.path.file_name().into_iter().chain([new_name]).map(Into::into).collect();
+        self.note_change(&target.location, &parent, names);
         if let Some(scan) = self.scan(&target.location) {
             write(&scan.tree).rename(&target.path, &to);
             scan.dirty.store(true, Relaxed);
@@ -191,40 +206,16 @@ impl Core {
             return (self.open_path)(path);
         }
         let name = target.path.file_name().ok_or_else(|| unknown(&target.location))?.to_owned();
-        if may_run(&name) {
+        if opened::may_run(&name) {
             return Err(
                 Error::new(ErrorCode::Unsupported, "a program is not started from a share: copy it first").at(name)
             );
         }
         let core = self.clone();
         self.jobs.start(JobKind::Open, name.clone(), target.location, move |job| {
-            let folder = core.folders.cache.join("open").join(format!("{:x}", crate::jobs::now_ms()));
-            fs::create_dir_all(&folder)?;
-            let copy = folder.join(local_name(&name));
             job.task.set_total(volume.stat(&target.path)?.size, 1);
             let mut from = volume.open_read(&target.path)?;
-            let result = (|| {
-                let mut to = fs::File::create_new(&copy)?;
-                let mut block = vec![0; 1 << 20];
-                loop {
-                    job.task.check()?;
-                    let n = from.read(&mut block)?;
-                    if n == 0 {
-                        break;
-                    }
-                    to.write_all(&block[..n])?;
-                    job.task.add_bytes(n as u64);
-                }
-                // Changes would be lost: they do not go back to the share.
-                let mut rights = to.metadata()?.permissions();
-                rights.set_readonly(true);
-                to.set_permissions(rights)?;
-                Ok::<_, Error>(())
-            })();
-            if let Err(e) = result {
-                let _ = fs::remove_dir_all(&folder);
-                return Err(e);
-            }
+            let copy = opened::copy(&mut *from, &core.folders.cache.join("open"), &name, &job.task)?;
             (core.open_path)(copy)?;
             Ok(Output::default())
         });
@@ -259,6 +250,7 @@ impl Core {
     }
 
     fn save_scans(&self) {
+        let _alone = lock(&self.saving);
         let dirty: Vec<(String, Arc<Scan>)> = lock(&self.scans)
             .iter()
             .filter_map(|(id, s)| Some((id.clone(), s.clone()?)))
@@ -284,23 +276,29 @@ impl Core {
     /// Forgets the server, its password and the scans of its shares.
     pub fn forget_server(&self, id: &str) -> Result<()> {
         let shares = self.servers.list().into_iter().find(|s| s.id == id).map(|s| s.shares).unwrap_or_default();
-        self.servers.forget(id)?;
+        let forgotten = self.servers.forget(id);
         for share in shares {
+            if let Some(job) = self.jobs.running_scan(&share.id) {
+                self.jobs.cancel(job);
+            }
             lock(&self.scans).remove(&share.id);
+            let _alone = lock(&self.saving);
             let _ = fs::remove_file(self.scan_file(&share.id));
         }
-        Ok(())
+        forgotten
     }
 
     pub fn start_scan(self: &Arc<Self>, location: &str) -> Result<u64> {
-        if let Some(id) = self.jobs.running_scan(location) {
-            return Ok(id);
-        }
         let volume = self.volume(location)?;
         let (exclude, threads) = match volume.local_path(&RelPath::root()) {
             Some(root) => (scan::default_exclusions(&root), scan::LOCAL_THREADS),
             None => (Vec::new(), scan::NETWORK_THREADS),
         };
+        let mut changes = lock(&self.changes);
+        if let Some(id) = self.jobs.running_scan(location) {
+            return Ok(id);
+        }
+        changes.insert(location.to_owned(), Vec::new());
         let core = self.clone();
         let place = location.to_owned();
         Ok(self.jobs.start(JobKind::Scan, title_of(location), location.to_owned(), move |job| {
@@ -308,9 +306,21 @@ impl Core {
                 // What is used is close to what will be found, enough for a progress bar.
                 job.task.set_total(space.total.saturating_sub(space.free), 0);
             }
-            let tree = scan::scan(&*volume, &RelPath::root(), &exclude, threads, &job.task)?;
-            let scan = Arc::new(Scan { tree: RwLock::new(tree), dirty: AtomicBool::new(true) });
-            lock(&core.scans).insert(place, Some(scan));
+            let tree = scan::scan(&*volume, &RelPath::root(), &exclude, threads, &job.task);
+            let result = tree.map(|tree| {
+                let scan = Arc::new(Scan { tree: RwLock::new(tree), dirty: AtomicBool::new(true) });
+                let mut scans = lock(&core.scans);
+                // `forget_server` removes the server first, then its scans.
+                if place.starts_with("local:") || core.servers.knows(&place) {
+                    scans.insert(place.clone(), Some(scan));
+                }
+            });
+            // Only now: what changes from here on is applied to the new tree.
+            let changes = lock(&core.changes).remove(&place).unwrap_or_default();
+            result?;
+            for (dir, names) in changes {
+                core.refresh(&place, &dir, &names, &job.task.child());
+            }
             core.save_scans();
             Ok(Output::default())
         }))
@@ -341,6 +351,7 @@ impl Core {
     /// Brings the scan up to date for one folder: what is gone, what is new, and the items
     /// called `touched`, which are read again. Without effect on a location never scanned.
     fn refresh(&self, location: &str, dir: &RelPath, touched: &[String], task: &Task) {
+        self.note_change(location, dir, touched.to_vec());
         let Some(scan) = self.scan(location) else { return };
         let result = (|| {
             let volume = self.volume(location)?;
@@ -375,6 +386,19 @@ impl Core {
         if let Err(e) = result {
             log::warn!("the scan of {location} was not brought up to date: {e}");
         }
+    }
+
+    /// To call before looking for the scan: a scan that ends meanwhile then knows about it.
+    fn note_change(&self, location: &str, dir: &RelPath, names: Vec<String>) {
+        if let Some(changes) = lock(&self.changes).get_mut(location) {
+            changes.push((dir.clone(), names));
+        }
+    }
+
+    /// In its own thread: a server that went silent would keep the job running.
+    fn refresh_spaces(self: &Arc<Self>) {
+        let core = self.clone();
+        std::thread::spawn(move || core.servers.refresh_spaces());
     }
 
     // --- Copy, move, delete ---
@@ -417,22 +441,23 @@ impl Core {
         let job_kind = if kind == TransferKind::Copy { JobKind::Copy } else { JobKind::Move };
         Ok(self.jobs.start(job_kind, title_of_paths(&paths), destination.location.clone(), move |job| {
             if !same {
-                refuse_same_folder(&*src, &paths, &*dst, &destination.path, &job.task)?;
+                let one_server = server_of(&location).is_some_and(|s| server_of(&destination.location) == Some(s));
+                refuse_same_folder(&*src, &paths, &*dst, &destination.path, one_server, &job.task)?;
             }
             let run = if kind == TransferKind::Copy { ops::copy } else { ops::move_ };
             let result = run(&*src, &paths, &*dst, &destination.path, conflict, same, &job.task);
             // Also after a failure or a cancellation: a part was done.
             let names: Vec<String> = paths.iter().filter_map(|p| p.file_name()).map(Into::into).collect();
-            core.refresh(&destination.location, &destination.path, &names, &Task::new());
+            core.refresh(&destination.location, &destination.path, &names, &job.task.child());
             if kind == TransferKind::Move {
-                core.refresh_parents(&location, &paths);
+                core.refresh_parents(&location, &paths, &job.task);
             }
-            core.servers.refresh_spaces();
+            core.refresh_spaces();
             Ok(Output { report: Some(result?), archive: None })
         }))
     }
 
-    fn refresh_parents(&self, location: &str, paths: &[RelPath]) {
+    fn refresh_parents(&self, location: &str, paths: &[RelPath], job: &Task) {
         let mut by_parent: HashMap<RelPath, Vec<String>> = HashMap::new();
         for p in paths {
             if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
@@ -440,7 +465,7 @@ impl Core {
             }
         }
         for (parent, names) in by_parent {
-            self.refresh(location, &parent, &names, &Task::new());
+            self.refresh(location, &parent, &names, &job.child());
         }
     }
 
@@ -454,8 +479,8 @@ impl Core {
         let core = self.clone();
         Ok(self.jobs.start(JobKind::Delete, title_of_paths(&paths), location.clone(), move |job| {
             let result = ops::delete(&*volume, &paths, mode, &job.task);
-            core.refresh_parents(&location, &paths);
-            core.servers.refresh_spaces();
+            core.refresh_parents(&location, &paths, &job.task);
+            core.refresh_spaces();
             Ok(Output { report: Some(result?), archive: None })
         }))
     }
@@ -475,10 +500,12 @@ impl Core {
             let outcome =
                 archive::create(&*volume, &target.path, &name, format, &job.task, &|phase| job.set_phase(phase))?;
             if let Some(parent) = target.path.parent() {
-                core.refresh(&target.location, &parent, std::slice::from_ref(&name), &Task::new());
+                core.refresh(&target.location, &parent, std::slice::from_ref(&name), &job.task.child());
             }
-            core.servers.refresh_spaces();
+            core.refresh_spaces();
             let r = outcome.report;
+            // Now rather than before: the disk may have changed since.
+            let source_to_trash = volume.can_trash(&target.path);
             let result = ArchiveResult {
                 archive: Target { location: target.location.clone(), path: r.archive },
                 source: target,
@@ -487,7 +514,7 @@ impl Core {
                 archive_bytes: r.archive_bytes,
                 skipped: r.skipped,
                 can_delete_source: r.can_delete_source,
-                source_to_trash: volume.has_trash(),
+                source_to_trash,
             };
             Ok(Output { report: None, archive: Some((result, outcome.manifest)) })
         }))
@@ -516,45 +543,80 @@ impl Core {
             if deleted.is_err() {
                 core.jobs.restore_manifest(job_id, manifest.clone());
             }
-            core.refresh_parents(&source.location, std::slice::from_ref(&source.path));
-            core.servers.refresh_spaces();
+            core.refresh_parents(&source.location, std::slice::from_ref(&source.path), &job.task);
+            core.refresh_spaces();
             deleted?;
             Ok(Output::default())
         }))
     }
 }
 
+/// For the application only: names of files and of servers are nobody else's business.
+fn create_private_dir(folder: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(folder)
+}
+
 /// Two locations can lead to the same folder: two shares of a server, or a share that is
 /// also mounted by the system. Moving a file onto itself would then delete it, and copying a
 /// folder into itself would never end. A file with a random name, created in the
 /// destination, tells whether the sources can see it.
+///
+/// Different capacities prove that two local folders are not the same. They prove nothing for
+/// a share, where another disk can be mounted on any folder.
 fn refuse_same_folder(
     src: &dyn Volume,
     sources: &[RelPath],
     dst: &dyn Volume,
     dst_dir: &RelPath,
+    one_server: bool,
     task: &Task,
 ) -> Result<()> {
-    if !same_disk(src.space().ok(), dst.space().ok()) {
-        return Ok(());
+    let is_local = |vol: &dyn Volume| vol.local_path(&RelPath::root()).is_some();
+    if is_local(src) == is_local(dst) && !one_server {
+        // That of the folder itself: `/` also shows the other disks.
+        let space = |vol: &dyn Volume, dir: &RelPath| match vol.local_path(dir) {
+            Some(path) => LocalVolume::new(path).space().ok(),
+            None => vol.space().ok(),
+        };
+        let there = space(dst, dst_dir);
+        let mut places: Vec<RelPath> = sources.iter().filter_map(RelPath::parent).chain(sources.to_vec()).collect();
+        places.sort();
+        places.dedup();
+        if !places.iter().any(|dir| same_disk(space(src, dir), there)) {
+            return Ok(());
+        }
     }
     let name = format!(".arpent-{:x}-{:x}.probe", crate::jobs::now_ms(), std::process::id());
     let probe = dst_dir.join(&name)?;
     dst.create_new(&probe)?.finish()?;
     let seen = (|| {
-        for source in sources {
-            if let Some(parent) = source.parent()
-                && src.list(&parent)?.iter().any(|e| e.name == name)
-            {
+        for parent in sources.iter().filter_map(RelPath::parent).collect::<HashSet<_>>() {
+            if src.list(&parent)?.iter().any(|e| e.name == name) {
                 return Ok(true);
             }
-            if src.stat(source)?.kind != EntryKind::Dir {
-                continue;
+        }
+        for source in sources {
+            match src.stat(source) {
+                Ok(entry) if entry.kind == EntryKind::Dir => {}
+                Err(e) if ops::is_fatal(e.code) => return Err(e),
+                // Not for here: the transfer will say what it could not take.
+                _ => continue,
             }
             let mut folders = vec![source.clone()];
             while let Some(folder) = folders.pop() {
                 task.check()?;
-                for e in src.list(&folder).unwrap_or_default() {
+                let entries = match src.list(&folder) {
+                    Err(e) if ops::is_fatal(e.code) => return Err(e),
+                    entries => entries.unwrap_or_default(),
+                };
+                for e in entries {
                     if e.name == name {
                         return Ok(true);
                     }
@@ -571,67 +633,6 @@ fn refuse_same_folder(
         return Err(Error::new(ErrorCode::IntoItself, "both locations lead to the same folder").at(dst_dir));
     }
     Ok(())
-}
-
-/// Files that the system would execute instead of showing.
-fn may_run(name: &str) -> bool {
-    const SCRIPTS: &[&str] = &[
-        "exe",
-        "com",
-        "bat",
-        "cmd",
-        "ps1",
-        "psm1",
-        "vbs",
-        "vbe",
-        "js",
-        "jse",
-        "wsf",
-        "wsh",
-        "hta",
-        "scr",
-        "pif",
-        "cpl",
-        "msi",
-        "msp",
-        "msc",
-        "reg",
-        "lnk",
-        "url",
-        "jar",
-        "sh",
-        "bash",
-        "zsh",
-        "run",
-        "desktop",
-        "appimage",
-        "py",
-        "pyw",
-        "pl",
-        "rb",
-        "chm",
-        "scf",
-        "inf",
-        "application",
-        "gadget",
-        "website",
-        "settingcontent-ms",
-        "library-ms",
-        "search-ms",
-        "deb",
-        "rpm",
-        "flatpakref",
-    ];
-    let name = name.trim_end_matches([' ', '.']);
-    let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
-    SCRIPTS.contains(&extension.as_str()) || scan::category_of(name) == Category::Program
-}
-
-/// A name from a share, made acceptable for a local file.
-fn local_name(name: &str) -> String {
-    let clean: String = name.chars().map(|c| if c < ' ' || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
-    let clean = clean.trim_end_matches([' ', '.']);
-    if check_new_name(clean, true).is_ok() { clean.to_owned() } else { format!("_{clean}") }
 }
 
 fn title_of(location: &str) -> String {

@@ -132,7 +132,8 @@ fn changed_source_is_not_deleted() {
         let done = create(&v, &dir, &format!("s{i}.zip"), ArchiveFormat::Zip, &Task::new(), &|_| {}).unwrap();
         change(&source);
         let before = listing(tmp.path(), &dir);
-        for to_trash in [false, true] {
+        // The trash is not possible on every disk where tests run.
+        for to_trash in [false, true].into_iter().filter(|t| !t || v.can_trash(&dir)) {
             let e = delete_source(&v, &dir, &done.report.archive, &done.manifest, to_trash, &Task::new()).unwrap_err();
             assert_eq!(e.code, ErrorCode::SourceChanged, "change {i}");
         }
@@ -164,6 +165,7 @@ struct Faulty {
     capacity: Option<u64>,
     restless: Option<&'static str>,
     toggle: AtomicBool,
+    unremovable: Option<&'static str>,
 }
 
 struct Flipped {
@@ -248,6 +250,9 @@ impl Volume for Faulty {
         self.inner.rename(from, to)
     }
     fn remove_file(&self, file: &RelPath) -> Result<()> {
+        if self.unremovable == Some(file.as_str()) {
+            return Err(Error::new(ErrorCode::AccessDenied, "in use"));
+        }
         self.inner.remove_file(file)
     }
     fn remove_dir(&self, dir: &RelPath) -> Result<()> {
@@ -263,7 +268,45 @@ impl Volume for Faulty {
 
 fn faulty(root: &Path) -> Faulty {
     let toggle = AtomicBool::new(false);
-    Faulty { inner: LocalVolume::new(root), corrupt: false, capacity: None, restless: None, toggle }
+    Faulty { inner: LocalVolume::new(root), corrupt: false, capacity: None, restless: None, toggle, unremovable: None }
+}
+
+#[test]
+fn interrupted_deletion_goes_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("s");
+    fs::create_dir_all(source.join("b")).unwrap();
+    for name in ["a", "b/c", "b/d"] {
+        fs::write(source.join(name), name).unwrap();
+    }
+    let v = LocalVolume::new(tmp.path());
+    let done = create(&v, &p("s"), "s.zip", ArchiveFormat::Zip, &Task::new(), &|_| {}).unwrap();
+    let delete = |v: &dyn Volume, task: &Task| {
+        delete_source(v, &p("s"), &done.report.archive, &done.manifest, false, task).map_err(|e| e.code)
+    };
+
+    // Refused at the first file: nothing is deleted, and nothing may be missing.
+    let blocked = |name| Faulty { unremovable: Some(name), ..faulty(tmp.path()) };
+    assert_eq!(delete(&blocked("s/a"), &Task::new()), Err(ErrorCode::AccessDenied));
+    fs::rename(source.join("a"), tmp.path().join("a")).unwrap();
+    assert_eq!(delete(&v, &Task::new()), Err(ErrorCode::SourceChanged));
+    fs::rename(tmp.path().join("a"), source.join("a")).unwrap();
+
+    assert_eq!(delete(&blocked("s/b/c"), &Task::new()), Err(ErrorCode::PartlyDeleted));
+    assert!(!source.join("a").exists());
+    let cancelled = Task::new();
+    cancelled.cancel();
+    assert_eq!(delete(&v, &cancelled), Err(ErrorCode::PartlyDeleted));
+    fs::write(source.join("new"), "").unwrap();
+    assert_eq!(delete(&v, &Task::new()), Err(ErrorCode::PartlyDeleted));
+    assert_eq!(names(&source.join("b")), ["c", "d"]);
+    fs::remove_file(source.join("new")).unwrap();
+    assert_eq!(delete(&v, &Task::new()), Ok(()));
+    assert_eq!(names(tmp.path()), ["s.zip"]);
+    // The last answer was lost: there is nothing left to do.
+    assert_eq!(delete(&v, &Task::new()), Ok(()));
+    fs::remove_file(tmp.path().join("s.zip")).unwrap();
+    assert_eq!(delete(&v, &Task::new()), Err(ErrorCode::NotFound));
 }
 
 #[test]
