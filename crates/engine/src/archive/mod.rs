@@ -17,7 +17,10 @@ mod tests;
 
 use crate::{EntryKind, Error, ErrorCode, RelPath, Result, Skipped, Task, Volume, path::check_new_name};
 use serde::{Deserialize, Serialize};
-use std::hash::{BuildHasher, Hasher};
+use std::{
+    hash::{BuildHasher, Hasher},
+    sync::{Arc, atomic::AtomicBool},
+};
 
 pub use delete::delete_source;
 
@@ -87,6 +90,9 @@ pub struct Manifest {
     pub archive_bytes: u64,
     /// False when something in the folder could not be archived.
     pub complete: bool,
+    /// [`delete_source`] removed something, or may have: what is missing in the source is in
+    /// the archive. Shared by all the copies of the manifest.
+    pub deletion_started: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +153,7 @@ pub fn create(
     if vol.stat(dir)?.kind != EntryKind::Dir {
         return Err(Error::new(ErrorCode::Unsupported, "not a folder").at(dir));
     }
+    vol.check_own_ancestors(dir)?;
     // The final rename never replaces either: this only avoids working for nothing.
     match vol.stat(&target) {
         Ok(_) => return Err(Error::new(ErrorCode::AlreadyExists, "this name is taken").at(target)),
@@ -188,6 +195,7 @@ pub fn create(
             folders: tree.folders.into_iter().map(|(path, _)| path).collect(),
             archive_bytes,
             complete,
+            deletion_started: Arc::default(),
         },
     })
 }

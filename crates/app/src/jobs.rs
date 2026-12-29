@@ -236,7 +236,8 @@ impl Jobs {
         Some((result, slot.manifest.take()?))
     }
 
-    /// Gives it back when nothing was deleted: the user may try again.
+    /// Gives it back when the deletion failed: it remembers what was deleted, and the user may
+    /// try again.
     pub fn restore_manifest(&self, id: u64, manifest: Arc<Manifest>) {
         if let Some(slot) = self.slots().get_mut(&id) {
             slot.manifest = Some(manifest);
