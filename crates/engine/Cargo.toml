@@ -13,6 +13,11 @@ serde_json.workspace = true
 thiserror.workspace = true
 log.workspace = true
 trash = "5"
+# "pure" and "zlib-rs": no C compiler needed, also when building for Windows.
+blake3 = { version = "1.8", features = ["pure"] }
+jiff = "1.1"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

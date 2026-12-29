@@ -21,3 +21,10 @@ tempfile = "3"
 [profile.release]
 strip = "symbols"
 lto = "thin"
+
+# Unusably slow without optimization, in tests and in a development build.
+[profile.dev.package]
+blake3 = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+lzma-rust2 = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }
