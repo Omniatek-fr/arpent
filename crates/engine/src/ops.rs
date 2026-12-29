@@ -4,7 +4,7 @@
 //! the operation goes on; only [`is_fatal`] errors stop it.
 use crate::{Entry, EntryKind, Error, ErrorCode, RelPath, Result, Skipped, Task, Volume, fs::local::LocalVolume};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod delete;
 mod transfer;
@@ -165,6 +165,22 @@ fn distinct(paths: &[RelPath]) -> Vec<RelPath> {
         .filter(|p| !std::iter::successors(p.parent(), RelPath::parent).any(|a| all.contains(&a)) && seen.insert(*p))
         .cloned()
         .collect()
+}
+
+/// Leaves out what is inside a link followed by the server.
+fn own(vol: &dyn Volume, paths: Vec<RelPath>, skipped: &mut Vec<Skipped>, task: &Task) -> Result<Vec<RelPath>> {
+    let mut refusals: HashMap<RelPath, Option<Error>> = HashMap::new();
+    let mut kept = Vec::with_capacity(paths.len());
+    for path in paths {
+        task.check()?;
+        let parent = path.parent().unwrap_or_default();
+        let refusal = refusals.entry(parent).or_insert_with_key(|dir| vol.check_own_ancestors(dir).err());
+        match refusal.clone() {
+            None => kept.push(path),
+            Some(e) => absorb(skipped, &path, e)?,
+        }
+    }
+    Ok(kept)
 }
 
 #[cfg(test)]

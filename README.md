@@ -48,7 +48,8 @@ The Windows installer is not signed: SmartScreen shows a warning at the first st
 - SMB 1, Kerberos and DFS links are not supported.
 - Compressing a folder of a share reads and writes through your computer. Running it on the server over SSH is planned.
 - Videos, photos and existing archives barely compress. The dialog tells you before you start.
-- A Samba server that follows symbolic links hides them from its clients. Arpent recognises linked folders before it deletes, moves or archives, and leaves them alone.
+- A Samba server that follows symbolic links hides them from its clients. Arpent recognises linked folders before it deletes, moves or archives, and leaves them alone. If a link points to a folder next to it (`latest` to `2026-12`), nothing tells which of the two is the link: both are left alone, but if you open either of them and delete its content, you delete the real files. Linked files cannot be recognised.
+- Samba shows the names that Windows does not accept (`Alien: 2.mkv`) as a short alias (`ATGFNN~Y.MKV`). Arpent can rename or delete these items and move them inside the share, but does not copy or archive them, because their real names would be lost.
 
 ## Build
 

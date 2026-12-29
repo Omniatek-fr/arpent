@@ -1,8 +1,12 @@
 //! Against a throwaway Samba server, see `scripts/samba-essai.sh`. Skipped without `smbd`.
 #![cfg(unix)]
 use arpent_engine::{
-    EntryKind, ErrorCode, ReadStream, RelPath, Volume,
-    fs::smb::{ShareInfo, SmbCredentials, SmbLogin, SmbServer, SmbVolume},
+    EntryKind, ErrorCode, ReadStream, RelPath, Task, Volume,
+    fs::{
+        local::LocalVolume,
+        smb::{ShareInfo, SmbCredentials, SmbLogin, SmbServer, SmbVolume},
+    },
+    ops::{self, Conflict},
 };
 use std::{
     collections::HashSet,
@@ -192,10 +196,8 @@ fn names_and_changes() {
 }
 
 /// Samba shows a link to a folder as a folder: deleting it must not empty its target.
-#[cfg(unix)]
 #[test]
 fn links_followed_by_the_server() {
-    use arpent_engine::{Task, ops};
     let Some(samba) = Samba::start(14458) else { return };
     let disk = samba.disk("prive");
     std::fs::create_dir_all(disk.join("keep/sub")).unwrap();
@@ -210,6 +212,70 @@ fn links_followed_by_the_server() {
     assert_eq!(report.skipped.len(), 1);
     assert!(disk.join("keep/sub/precious.txt").exists());
     assert!(!disk.join("old/real").exists());
+
+    // What is inside a link is somewhere else too.
+    let inside = [p("old/link/precious.txt")];
+    let report = ops::delete(&v, &inside, ops::DeleteMode::Permanent, &Task::new()).unwrap();
+    assert_eq!((report.files, report.skipped.len()), (0, 1));
+    assert!(disk.join("keep/sub/precious.txt").exists());
+
+    // A link next to its target. Nothing tells which one is the link.
+    let backup = disk.join("backups/2026-12/a.txt");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::write(&backup, "a").unwrap();
+    fs::create_dir_all(disk.join("backups/other/deep")).unwrap();
+    assert_eq!(v.list_own(&p("backups")).unwrap().len(), 2);
+    assert_eq!(v.list_own(&p("backups/2026-12")).unwrap().len(), 1);
+    // Made after the engine saw the folder.
+    std::os::unix::fs::symlink("2026-12", disk.join("backups/latest")).unwrap();
+    for name in ["backups/latest", "backups/2026-12"] {
+        let report = ops::delete(&v, &[p(name)], ops::DeleteMode::Permanent, &Task::new()).unwrap();
+        assert_eq!((report.files, report.skipped.len()), (0, 1), "{name}");
+        assert!(report.skipped[0].reason.detail.contains("same folder"), "{:?}", report.skipped);
+    }
+    let local = tempfile::tempdir().unwrap();
+    let to = LocalVolume::new(local.path());
+    ops::move_(&v, &[p("backups")], &to, &p(""), Conflict::Skip, false, &Task::new()).unwrap();
+    let report = ops::delete(&v, &[p("backups")], ops::DeleteMode::Permanent, &Task::new()).unwrap();
+    assert_eq!(report.skipped.len(), 2);
+    assert!(backup.exists() && !disk.join("backups/other").exists());
+    assert!(local.path().join("backups/other/deep").is_dir());
+    // The files inside the real folder can still go.
+    ops::delete(&v, &[p("backups/2026-12/a.txt")], ops::DeleteMode::Permanent, &Task::new()).unwrap();
+    assert!(!backup.exists());
+}
+
+/// Samba gives a short alias to the names that Windows refuses.
+#[test]
+fn aliases_stay_where_they_are() {
+    let Some(samba) = Samba::start(14459) else { return };
+    let disk = samba.disk("prive/films");
+    fs::create_dir_all(disk.join("Dossier: x")).unwrap();
+    let names = ["Alien: le retour.mkv", "Qui ?.txt", "fin.", "Été: a.mkv", "aux"];
+    for name in names {
+        fs::write(disk.join(name), "x").unwrap();
+    }
+    fs::write(disk.join("normal.txt"), "x").unwrap();
+    let v = samba.volume();
+    let listed = v.list(&p("films")).unwrap();
+    let aliases: Vec<_> = listed.iter().filter(|e| v.is_alias(&e.name)).collect();
+    assert_eq!((listed.len(), aliases.len()), (7, 6), "{listed:?}");
+
+    let local = tempfile::tempdir().unwrap();
+    let to = LocalVolume::new(local.path());
+    let selected = p("films").join(&aliases[0].name).unwrap();
+    let report = ops::copy(&v, &[selected], &to, &p(""), Conflict::Skip, false, &Task::new()).unwrap();
+    assert_eq!((report.files, report.skipped.len()), (0, 1));
+    let report = ops::move_(&v, &[p("films")], &to, &p(""), Conflict::Skip, false, &Task::new()).unwrap();
+    assert_eq!((report.files, report.skipped.len()), (1, 6));
+    assert!(names.iter().all(|n| disk.join(n).exists()));
+
+    // Inside the share, the server knows the real names.
+    v.create_dir(&p("ailleurs")).unwrap();
+    ops::move_(&v, &[p("films")], &v, &p("ailleurs"), Conflict::Skip, true, &Task::new()).unwrap();
+    assert!(samba.disk("prive/ailleurs/films/Dossier: x").exists());
+    let report = ops::delete(&v, &[p("ailleurs")], ops::DeleteMode::Permanent, &Task::new()).unwrap();
+    assert!(report.skipped.is_empty() && !samba.disk("prive/ailleurs").exists(), "{:?}", report.skipped);
 }
 
 #[test]

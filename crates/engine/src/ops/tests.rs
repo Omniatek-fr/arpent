@@ -31,6 +31,8 @@ struct Faulty {
     write_error: Option<io::ErrorKind>,
     /// Renaming to a name that ends with this fails.
     no_rename_to: Option<&'static str>,
+    /// Renaming to a name that ends with this works, but the answer is lost.
+    lost_answer: Option<&'static str>,
 }
 
 impl Faulty {
@@ -93,7 +95,11 @@ impl Volume for Faulty {
         if self.no_rename_to.is_some_and(|n| to.as_str().ends_with(n) && from.as_str().ends_with(".part")) {
             return Err(Error::new(ErrorCode::AccessDenied, "test"));
         }
-        self.v().rename(from, to)
+        self.v().rename(from, to)?;
+        if self.lost_answer.is_some_and(|n| to.as_str().ends_with(n)) {
+            return Err(Error::new(ErrorCode::Unreachable, "test"));
+        }
+        Ok(())
     }
     fn remove_file(&self, file: &RelPath) -> Result<()> {
         self.v().remove_file(file)
@@ -135,6 +141,11 @@ fn a_failed_replace_keeps_the_old_file() {
     assert_eq!(r.skipped.len(), 1);
     assert_eq!((read(b.join("f.txt")).as_str(), names(&b)), ("old", vec!["f.txt".to_owned()]));
     assert_eq!(read(a.join("f.txt")), "new content");
+
+    let cut = Faulty { lost_answer: Some(".old"), ..Faulty::on(&b) };
+    let e = copy(&src, &[p("f.txt")], &cut, &p(""), Conflict::Replace, false, &Task::new()).unwrap_err();
+    assert_eq!((e.code, e.detail.as_str()), (ErrorCode::Unreachable, "test"));
+    assert_eq!((read(b.join("f.txt")).as_str(), names(&b)), ("old", vec!["f.txt".to_owned()]));
 
     copy(&src, &[p("f.txt")], &LocalVolume::new(&b), &p(""), Conflict::Replace, false, &Task::new()).unwrap();
     assert_eq!((read(b.join("f.txt")).as_str(), names(&b)), ("new content", vec!["f.txt".to_owned()]));
@@ -196,6 +207,12 @@ fn an_item_onto_itself_is_untouched() {
     let hidden = Faulty::on(&a);
     move_(&v, &[p("a/f.txt")], &hidden, &p(""), Conflict::Replace, false, &Task::new()).unwrap();
     assert_eq!((read(a.join("f.txt")).as_str(), names(&a)), ("content", vec!["f.txt".to_owned()]));
+    fs::create_dir_all(a.join("d/empty/inside")).unwrap();
+    for conflict in [Conflict::Skip, Conflict::Replace] {
+        move_(&v, &[p("a/d")], &hidden, &p(""), conflict, false, &Task::new()).unwrap();
+        assert!(a.join("d/empty/inside").is_dir());
+    }
+    fs::remove_dir_all(a.join("d")).unwrap();
 
     copy(&v, &[p("a/f.txt")], &v, &p("a"), Conflict::KeepBoth, true, &Task::new()).unwrap();
     assert_eq!(names(&a), ["f (2).txt", "f.txt"]);
@@ -216,6 +233,7 @@ fn a_rename_merges_folders_and_never_loses_a_file() {
     assert_eq!(names(tmp.path().join("target/d")), ["other.txt", "same.txt"]);
     assert_eq!(read(tmp.path().join("target/d/same.txt")), "from a");
     assert_eq!((r.skipped.len(), r.skipped[0].path.as_str()), (1, "b/d/same.txt"));
+    assert!(r.unmeasured);
     assert_eq!((names(&a), names(b.join("d"))), (vec![], vec!["same.txt".to_owned()]));
 }
 
