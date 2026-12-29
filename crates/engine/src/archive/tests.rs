@@ -62,7 +62,9 @@ fn listing(root: &Path, dir: &RelPath) -> Vec<(String, u64, Option<i64>)> {
     let v = LocalVolume::new(root);
     let tree = walk::walk(&v, dir, &Task::new()).unwrap();
     let seconds = |ms: Option<i64>| ms.map(|ms| ms.div_euclid(1000));
-    let folders = tree.folders.iter().map(|(path, time)| (path.to_string(), 0, seconds(*time)));
+    // Windows updates the time of a folder some time after its content changed.
+    let folder_time = |ms| if cfg!(windows) { None } else { seconds(ms) };
+    let folders = tree.folders.iter().map(|(path, time)| (path.to_string(), 0, folder_time(*time)));
     let files = tree.files.iter().map(|f| (f.path.to_string(), f.size, seconds(v.stat(&f.path).unwrap().modified)));
     folders.chain(files).collect()
 }

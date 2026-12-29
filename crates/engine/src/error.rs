@@ -26,6 +26,9 @@ pub enum ErrorCode {
     Unsupported,
     /// The source changed since the archive was made: nothing was deleted.
     SourceChanged,
+    /// The deletion of an archived source stopped after it began. What was deleted is in the
+    /// archive, and the deletion can be started again.
+    PartlyDeleted,
     /// The archive read back differs from the source.
     VerificationFailed,
     /// No system keyring: passwords only live until the application closes.

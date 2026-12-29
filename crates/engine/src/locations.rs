@@ -40,6 +40,7 @@ fn location(kind: LocationKind, address: String, label: Option<String>) -> Locat
         space: None,
         space_group: None,
         read_only: false,
+        trash: false,
     }
 }
 
@@ -152,6 +153,7 @@ mod sys {
                     fs_type: Some(m.fs_type),
                     space_group: Some(space_group),
                     read_only: m.read_only,
+                    trash: false,
                     ..location(kind, m.mount_point, label.filter(|_| !network))
                 }
             })

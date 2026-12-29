@@ -50,6 +50,11 @@ pub trait Volume: Send + Sync {
     fn has_trash(&self) -> bool {
         false
     }
+    /// Whether this item can go to the trash without being copied to another disk. A disk can
+    /// have a trash and refuse it for some items.
+    fn can_trash(&self, _path: &RelPath) -> bool {
+        self.has_trash()
+    }
     /// Sends a file or a folder to the system trash.
     fn trash(&self, _path: &RelPath) -> Result<()> {
         Err(Error::new(ErrorCode::Unsupported, "no trash on this storage"))

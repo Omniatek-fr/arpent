@@ -42,6 +42,8 @@ pub struct OpReport {
     pub files: u64,
     pub bytes: u64,
     pub skipped: Vec<Skipped>,
+    /// Whole folders were renamed without being measured: the figures say nothing.
+    pub unmeasured: bool,
 }
 
 /// Counts what is under `paths`. Folders that cannot be read are in `skipped`.

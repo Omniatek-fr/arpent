@@ -11,6 +11,7 @@ pub struct Task(Arc<Inner>);
 
 #[derive(Default)]
 struct Inner {
+    parent: Option<Task>,
     cancelled: AtomicBool,
     bytes_done: AtomicU64,
     bytes_total: AtomicU64,
@@ -34,11 +35,15 @@ impl Task {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Cancelled with this one, but with its own counters.
+    pub fn child(&self) -> Self {
+        Self(Arc::new(Inner { parent: Some(self.clone()), ..Default::default() }))
+    }
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Relaxed);
     }
     pub fn is_cancelled(&self) -> bool {
-        self.0.cancelled.load(Relaxed)
+        self.0.cancelled.load(Relaxed) || self.0.parent.as_ref().is_some_and(Task::is_cancelled)
     }
     /// To call between two blocks and two files.
     pub fn check(&self) -> Result<()> {

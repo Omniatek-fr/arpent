@@ -5,7 +5,7 @@
 export type ErrorCode =
   | 'notFound' | 'alreadyExists' | 'accessDenied' | 'authRequired' | 'badCredentials'
   | 'unreachable' | 'noSpace' | 'readOnly' | 'invalidName' | 'notEmpty' | 'intoItself'
-  | 'cancelled' | 'unsupported' | 'sourceChanged' | 'verificationFailed'
+  | 'cancelled' | 'unsupported' | 'sourceChanged' | 'partlyDeleted' | 'verificationFailed'
   | 'keyringUnavailable' | 'io';
 
 /** Every rejected promise carries this. */
@@ -16,6 +16,8 @@ export type LocationKind = 'fixed' | 'removable' | 'networkMount' | 'smb';
 export interface Location {
   id: string; kind: LocationKind; label: string; address: string;
   fsType: string | null; space: Space | null; spaceGroup: string | null; readOnly: boolean;
+  /** Deleted items can go to the system trash. */
+  trash: boolean;
 }
 
 /** How the server is opened. `required`: it wants a user name and a password. */
@@ -26,9 +28,16 @@ export interface Server {
   manual: boolean;
   state: 'idle' | 'connecting' | 'connected' | 'offline';
   access: ServerAccess; username: string | null;
+  /** The name now answers at another address, which anybody can announce: a password goes
+   *  there only if the user saw it, see `Credentials.address`. */
+  seenAt: string | null;
   shares: Location[]; error: ApiError | null;
 }
-export interface Credentials { username: string; password: string; remember: boolean }
+export interface Credentials {
+  username: string; password: string; remember: boolean;
+  /** `seenAt` as the dialog showed it, to sign in there. */
+  address: string | null;
+}
 
 export type EntryKind = 'file' | 'dir' | 'symlink' | 'other';
 export interface Entry {
@@ -72,7 +81,11 @@ export interface ArchivePlan {
   suggestedName: string;
 }
 export interface Skipped { path: string; reason: ApiError }
-export interface OpReport { files: number; bytes: number; skipped: Skipped[] }
+export interface OpReport {
+  files: number; bytes: number; skipped: Skipped[];
+  /** Whole folders were moved without being measured: the figures say nothing. */
+  unmeasured: boolean;
+}
 export interface ArchiveReport {
   source: Target; archive: Target; files: number;
   sourceBytes: number; archiveBytes: number; skipped: Skipped[];

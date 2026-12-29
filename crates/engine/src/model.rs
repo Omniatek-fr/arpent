@@ -38,6 +38,9 @@ pub struct Location {
     /// Locations with the same value share the same disk: count its space once.
     pub space_group: Option<String>,
     pub read_only: bool,
+    /// Deleted items can go to the system trash. False for a share, a network mount and, on
+    /// Windows, a removable disk.
+    pub trash: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

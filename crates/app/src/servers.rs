@@ -47,6 +47,8 @@ pub struct Server {
     pub state: ServerState,
     pub access: ServerAccess,
     pub username: Option<String>,
+    /// The name now answers at another address. See [`Credentials::address`].
+    pub seen_at: Option<String>,
     pub shares: Vec<Location>,
     pub error: Option<Error>,
 }
@@ -58,6 +60,9 @@ pub struct Credentials {
     pub username: String,
     pub password: String,
     pub remember: bool,
+    /// The new address that the dialog showed: without it, the password only goes to the
+    /// address already in use.
+    pub address: Option<String>,
 }
 
 struct Slot {
@@ -303,7 +308,8 @@ impl Servers {
             };
             let Some((credentials, remember, is_new)) = login else {
                 return open(&address, SmbLogin::Guest).map_err(|e| match e.code {
-                    ErrorCode::BadCredentials | ErrorCode::AccessDenied => {
+                    // `Io`: Windows answers "invalid parameter" to a guest it does not want.
+                    ErrorCode::BadCredentials | ErrorCode::AccessDenied | ErrorCode::Io => {
                         Error::new(ErrorCode::AuthRequired, e.detail).at(&view.name)
                     }
                     _ => e,
@@ -479,6 +485,7 @@ fn open(address: &str, login: SmbLogin) -> Result<Opened> {
                 space,
                 space_group: disk,
                 read_only: false,
+                trash: false,
             });
             if let Some(v) = volume {
                 volumes.insert(name.clone(), v);
@@ -540,6 +547,7 @@ fn new_view(
         state: ServerState::Idle,
         access,
         username,
+        seen_at: None,
         shares: Vec::new(),
         error: None,
     }
@@ -581,6 +589,7 @@ mod tests {
             space: Some(Space { total: 1_000_000, free }),
             space_group: disk.map(Into::into),
             read_only: false,
+            trash: false,
         };
         let mut s = [share("a", 500_000, None), share("b", 500_100, None), share("c", 100_000, None)];
         group_by_disk(&mut s);

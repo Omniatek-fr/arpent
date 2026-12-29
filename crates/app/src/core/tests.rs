@@ -61,8 +61,9 @@ fn from_login_to_deleted_source() {
     let groups: HashSet<_> = server.shares.iter().filter_map(|s| s.space.and(s.space_group.clone())).collect();
     assert_eq!(groups.len(), 1, "one disk: {:?}", server.shares);
 
-    let typed =
-        |password: &str| Some(Credentials { username: "essai".into(), password: password.into(), remember: false });
+    let typed = |password: &str| {
+        Some(Credentials { username: "essai".into(), password: password.into(), remember: false, address: None })
+    };
     assert_eq!(core.servers.connect(&server.id, typed("wrong")).unwrap_err().code, ErrorCode::BadCredentials);
     let server = core.servers.connect(&server.id, typed("essai-mdp")).unwrap();
     let place = server.shares.iter().find(|s| s.label == "prive").unwrap().id.clone();
