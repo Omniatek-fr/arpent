@@ -400,7 +400,7 @@ impl Servers {
 
     /// Reads the capacities again, after something changed.
     pub fn refresh_spaces(&self) {
-        let volumes: Vec<(String, Vec<(String, Arc<SmbVolume>)>)> = self
+        let volumes: Vec<(String, Vec<NamedVolume>)> = self
             .slots()
             .iter()
             .filter(|(_, s)| s.view.state == ServerState::Connected)
@@ -494,6 +494,7 @@ fn open(address: &str, login: SmbLogin) -> Result<Opened> {
     Ok(Opened { connection, volumes, shares })
 }
 
+type NamedVolume = (String, Arc<SmbVolume>);
 type Share = (Option<Arc<SmbVolume>>, Option<Space>, Option<String>);
 
 fn read_share(connection: &SmbServer, name: &str) -> Result<Share> {
