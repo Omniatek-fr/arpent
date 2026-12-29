@@ -21,6 +21,7 @@ export const en: Dict = {
     noTrash: 'This item cannot go to the trash. To delete it permanently, select it and press Shift+Delete.',
     sourceChanged: 'This file changed during the operation. It was left in place.',
     partlyDeleted: 'A part of the source folder was deleted. Everything deleted is in the archive. You can start the deletion again.',
+    partlyDeletedChanged: 'A part of the source folder was deleted, and all of it is in the archive. In what remains, an item is new or has changed: the technical detail names it. Move it elsewhere, then start the deletion again.',
     verificationFailed: 'The copy differs from the source. The source was kept.',
     keyringUnavailable: 'The system keyring is not available. The password is kept until Arpent closes.',
     io: 'Reading or writing failed. Try again; if the error returns, check the disk.',
@@ -227,6 +228,8 @@ export const en: Dict = {
   questionsLeft: (n) => `${n} more finished ${s(n, 'archive', 'archives')} after this one`,
 
   loginTitle: (name) => `Sign in to ${name}`,
+  addressKnown: (address) => `Previous address: ${address}`,
+  addressNew: (address) => `New address: ${address}`,
   serverMoved: (name, was, now) => `${name} was at ${was} and now answers at ${now}.`,
   serverMovedHint: (now) => `Your password will go to ${now}. Any machine can announce this name: if you do not recognise the address, check it before you sign in.`,
   user: 'User name',

@@ -2,7 +2,7 @@
 use crate::{
     jobs::{ArchiveResult, Job, JobKind, Jobs, Output},
     opened,
-    servers::{Servers, same_disk, server_of, unknown},
+    servers::{Servers, is_dead, same_disk, server_of, unknown},
 };
 use arpent_engine::{
     Entry, EntryKind, Error, ErrorCode, Location, LocationKind, RelPath, Result, Target, Task, Volume,
@@ -163,7 +163,7 @@ impl Core {
     pub fn list(&self, target: &Target) -> Result<Vec<ListedEntry>> {
         let volume = self.volume(&target.location)?;
         let entries = volume.list(&target.path).inspect_err(|e| {
-            if e.code == ErrorCode::Unreachable {
+            if is_dead(e) {
                 self.servers.lost(&target.location, &volume, e);
             }
         })?;
@@ -376,8 +376,16 @@ impl Core {
                         _ => read(&scan.tree).lookup(&path).is_none_or(|t| t.bytes != e.on_disk),
                     };
                 if stale {
-                    let sub = scan::scan(&*volume, &path, &[], scan::NETWORK_THREADS, task)?;
-                    write(&scan.tree).insert_subtree(sub)?;
+                    match scan::scan(&*volume, &path, &[], scan::NETWORK_THREADS, task) {
+                        Ok(sub) => write(&scan.tree).insert_subtree(sub)?,
+                        // Better an unknown size than the one it had before.
+                        Err(e) => {
+                            write(&scan.tree).remove(&path);
+                            if e.code != ErrorCode::Cancelled {
+                                return Err(e);
+                            }
+                        }
+                    }
                 }
             }
             Ok::<_, Error>(())

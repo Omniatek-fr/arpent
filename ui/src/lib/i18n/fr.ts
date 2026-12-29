@@ -19,6 +19,7 @@ const errors: Record<ErrorCode, string> = {
   noTrash: "Cet élément ne peut pas aller à la corbeille. Pour le supprimer définitivement, sélectionnez-le et appuyez sur Maj+Suppr.",
   sourceChanged: "Ce fichier a changé pendant l’opération. Il est resté en place.",
   partlyDeleted: "Une partie du dossier source a été supprimée. Tout ce qui a été supprimé est dans l’archive. Vous pouvez relancer la suppression.",
+  partlyDeletedChanged: "Une partie du dossier source a été supprimée, et elle est entière dans l’archive. Dans ce qui reste, un élément est nouveau ou a changé\u00a0: le détail technique le nomme. Déplacez-le ailleurs, puis relancez la suppression.",
   verificationFailed: "La copie diffère de la source. La source a été gardée.",
   keyringUnavailable: "Le trousseau du système n’est pas disponible. Le mot de passe est gardé jusqu’à la fermeture d’Arpent.",
   io: 'La lecture ou l’écriture a échoué. Recommencez\u202f; si l’erreur revient, contrôlez le disque.',
@@ -229,6 +230,8 @@ export const fr = {
   questionsLeft: (n: number) => `${n} ${s(n, 'autre archive terminée', 'autres archives terminées')} ensuite`,
 
   loginTitle: (name: string) => `Se connecter à ${name}`,
+  addressKnown: (address: string) => `Ancienne adresse\u00a0: ${address}`,
+  addressNew: (address: string) => `Nouvelle adresse\u00a0: ${address}`,
   serverMoved: (name: string, was: string, now: string) => `${name} était à l’adresse ${was} et répond maintenant à l’adresse ${now}.`,
   serverMovedHint: (now: string) => `Votre mot de passe ira à ${now}. N’importe quelle machine peut annoncer ce nom\u00a0: si vous ne reconnaissez pas l’adresse, vérifiez-la avant de vous connecter.`,
   user: 'Utilisateur',

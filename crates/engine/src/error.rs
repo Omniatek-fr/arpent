@@ -31,6 +31,8 @@ pub enum ErrorCode {
     /// The deletion of an archived source stopped after it began. What was deleted is in the
     /// archive, and the deletion can be started again.
     PartlyDeleted,
+    /// Same, and something in what remains is new or changed: it has to go first.
+    PartlyDeletedChanged,
     /// The archive read back differs from the source.
     VerificationFailed,
     /// No system keyring: passwords only live until the application closes.

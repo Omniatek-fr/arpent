@@ -15,11 +15,13 @@ pub fn can_trash(item: &Path) -> io::Result<bool> {
     fs::symlink_metadata(&item)?;
     let mounts = mount_points();
     let disk_of = |p: &Path| {
-        let holds = mounts.iter().map(Path::new).filter(|m| p.starts_with(m));
+        let holds = mounts.iter().map(|(p, _)| Path::new(p)).filter(|m| p.starts_with(m));
         holds.max_by_key(|m| m.as_os_str().len()).unwrap_or(Path::new("/"))
     };
     let disk = disk_of(&item);
-    if disk == item {
+    // On a server, it would be a hidden folder that nobody empties.
+    let is_network = mounts.iter().any(|(p, network)| *network && disk == Path::new(p));
+    if disk == item || is_network {
         return Ok(false);
     }
     let home = home_trash();

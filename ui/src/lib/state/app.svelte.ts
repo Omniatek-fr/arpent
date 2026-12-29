@@ -140,7 +140,7 @@ class App {
       then?.();
     } catch (e) {
       const error = toApiError(e);
-      if (error.code === 'authRequired' || error.code === 'badCredentials') this.open({ kind: 'login', server, then });
+      if (['authRequired', 'badCredentials', 'accessDenied'].includes(error.code)) this.open({ kind: 'login', server, then });
       else this.fail(error, server.name);
     }
   }

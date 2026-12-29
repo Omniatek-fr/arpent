@@ -75,6 +75,8 @@ pub struct Credentials {
 
 struct Slot {
     view: Server,
+    /// The other address where this name was announced, shown once the connection is lost.
+    announced: Option<String>,
     connection: Option<SmbServer>,
     volumes: HashMap<String, Arc<SmbVolume>>,
     /// Kept for the reconnections of this session when the user did not want it saved.
@@ -203,9 +205,12 @@ impl Servers {
     fn remember(&self, id: &str) {
         let mut stored = self.stored();
         let Ok(view) = self.view(id) else { return };
+        // The keyring did not open this time: it still holds the password saved before.
+        let kept = view.error.as_ref().filter(|e| e.code == ErrorCode::KeyringUnavailable);
+        let kept = kept.and_then(|_| stored.servers.iter().find(|s| s.id == id)?.username.clone());
         let saved = SavedServer {
             guest: view.access == ServerAccess::Guest,
-            username: view.username.filter(|_| view.access == ServerAccess::Saved),
+            username: if view.access == ServerAccess::Saved { view.username } else { kept },
             id: view.id,
             name: view.name,
             address: view.address,
@@ -247,7 +252,9 @@ impl Servers {
                 Some(slot) => {
                     let moved = !known.contains(&slot.view.address)
                         && slot.view.address.to_lowercase().trim_end_matches(".local") != id;
-                    let seen_at = moved.then_some(address);
+                    slot.announced = moved.then_some(address);
+                    // The address in use is the right one as long as it answers.
+                    let seen_at = slot.announced.clone().filter(|_| slot.connection.is_none());
                     // It answers again.
                     let is_back = slot.view.state == ServerState::Offline;
                     if is_back {
@@ -286,6 +293,9 @@ impl Servers {
                 .or_insert_with(|| Slot::new(new_view(&key, &host, &address, true, ServerAccess::Unknown, None)));
             if is_exact && !slot.view.address.eq_ignore_ascii_case(&address) {
                 slot.move_to(address);
+            } else if slot.view.address.eq_ignore_ascii_case(&address) {
+                slot.view.seen_at = None;
+                slot.announced = None;
             }
             slot.view.manual = true;
             key
@@ -417,6 +427,14 @@ impl Servers {
             Some(_) => ServerAccess::Session,
         };
         let mut not_saved = None;
+        // The user does not want this account to be remembered any more.
+        if attempt.typed
+            && !remember
+            && self.stored().servers.iter().any(|s| s.id == id && s.username.is_some())
+            && let Err(e) = self.keyring.delete(id)
+        {
+            log::warn!("the saved password stays in the keyring: {e}");
+        }
         if let Some(c) = credentials.as_ref().filter(|_| remember) {
             match self.keyring.save(id, c) {
                 Ok(()) => access = ServerAccess::Saved,
@@ -451,6 +469,7 @@ impl Servers {
                 }
                 slot.view.address = attempt.address;
                 slot.view.seen_at = None;
+                slot.announced = None;
                 slot.view.state = ServerState::Connected;
                 slot.view.access = access;
                 slot.view.username = username;
@@ -499,7 +518,7 @@ impl Servers {
             };
             if let Some(connection) = connection {
                 let volume = connection.volume(share).inspect_err(|e| {
-                    if e.code == ErrorCode::Unreachable {
+                    if is_dead(e) {
                         self.went_off(id, e, |slot| slot.generation == generation);
                     }
                 })?;
@@ -526,8 +545,9 @@ impl Servers {
     }
 
     fn went_off(&self, id: &str, e: &Error, is_current: impl FnOnce(&Slot) -> bool) {
+        let state = if e.code == ErrorCode::Unreachable { ServerState::Offline } else { ServerState::Idle };
         match self.slots().get_mut(id) {
-            Some(slot) if slot.connection.is_some() && is_current(slot) => slot.disconnect(ServerState::Offline, e),
+            Some(slot) if slot.connection.is_some() && is_current(slot) => slot.disconnect(state, e),
             _ => return,
         }
         self.publish();
@@ -579,12 +599,21 @@ impl Attempt {
 
 impl Slot {
     fn new(view: Server) -> Self {
-        Self { view, connection: None, volumes: HashMap::new(), session: None, generation: 0, turn: Arc::default() }
+        Self {
+            view,
+            announced: None,
+            connection: None,
+            volumes: HashMap::new(),
+            session: None,
+            generation: 0,
+            turn: Arc::default(),
+        }
     }
 
     fn disconnect(&mut self, state: ServerState, e: &Error) {
         self.view.state = state;
         self.view.error = Some(e.clone());
+        self.view.seen_at = self.announced.clone();
         self.connection = None;
         self.volumes.clear();
     }
@@ -595,6 +624,12 @@ impl Slot {
         let view = new_view(&old.id, &old.name, &address, old.manual, ServerAccess::Unknown, None);
         *self = Self { generation: self.generation + 1, turn: self.turn.clone(), ..Self::new(view) };
     }
+}
+
+/// Whether this error means that a connection is of no use any more. The account can be
+/// refused when the connection is made again: the engine then never tries it a second time.
+pub fn is_dead(e: &Error) -> bool {
+    matches!(e.code, ErrorCode::Unreachable | ErrorCode::BadCredentials)
 }
 
 /// Whether an SMB server answers at this address.

@@ -14,7 +14,7 @@ use std::{collections::HashSet, sync::atomic::Ordering::Relaxed};
 /// Without the trash, each file is checked again just before it is deleted, and only what
 /// the manifest lists is deleted. Whatever stops this after it began, the error is
 /// `PartlyDeleted`, and calling again with the same manifest goes on: what is missing is then
-/// accepted, what is new or changed is still refused.
+/// accepted, what is new or changed is still refused (`PartlyDeletedChanged`).
 pub fn delete_source(
     vol: &dyn Volume,
     dir: &RelPath,
@@ -59,7 +59,11 @@ pub fn delete_source(
             n => format!("{n} of {} files are deleted", manifest.files.len()),
         };
         let detail = format!("{what}, all of it is in the archive; stopped by {:?}: {}", e.code, e.detail);
-        Error { code: ErrorCode::PartlyDeleted, detail, path: e.path }.at(dir)
+        let code = match e.code {
+            ErrorCode::SourceChanged => ErrorCode::PartlyDeletedChanged,
+            _ => ErrorCode::PartlyDeleted,
+        };
+        Error { code, detail, path: e.path }.at(dir)
     })
 }
 

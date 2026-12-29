@@ -32,7 +32,7 @@
   }
   function serverMenu(e: MouseEvent, s: Server) {
     const entries: MenuEntry[] = [];
-    if (s.state === 'connected') entries.push({ label: t.signInOther, icon: 'lock', run: () => app.open({ kind: 'login', server: s }) });
+    if (s.state !== 'connecting') entries.push({ label: t.signInOther, icon: 'lock', run: () => app.open({ kind: 'login', server: s }) });
     entries.push({ label: t.forget, icon: 'close', run: () => app.open({ kind: 'forget', server: s }) });
     menu.under(e.currentTarget as HTMLElement, entries);
   }

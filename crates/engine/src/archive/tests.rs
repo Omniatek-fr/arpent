@@ -45,6 +45,15 @@ fn sample(root: &Path) {
 
 const SOURCE: &str = "Été à la mer";
 
+/// `unzip` and `7z` are what proves that others can read the archives.
+fn tools_missing() -> bool {
+    let missing = ["unzip", "7z"].iter().any(|t| Command::new(t).output().is_err());
+    if missing {
+        eprintln!("skipped: unzip or 7z is not installed");
+    }
+    missing
+}
+
 fn run(command: &str, args: &[&str], dir: &Path) {
     let out = Command::new(command).args(args).current_dir(dir).env("LC_ALL", "C.UTF-8").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -71,6 +80,9 @@ fn listing(root: &Path, dir: &RelPath) -> Vec<(String, u64, Option<i64>)> {
 
 #[test]
 fn independent_tools_read_the_same_tree() {
+    if tools_missing() {
+        return;
+    }
     for format in FORMATS {
         let tmp = tempfile::tempdir().unwrap();
         sample(tmp.path());
@@ -298,7 +310,7 @@ fn interrupted_deletion_goes_on() {
     cancelled.cancel();
     assert_eq!(delete(&v, &cancelled), Err(ErrorCode::PartlyDeleted));
     fs::write(source.join("new"), "").unwrap();
-    assert_eq!(delete(&v, &Task::new()), Err(ErrorCode::PartlyDeleted));
+    assert_eq!(delete(&v, &Task::new()), Err(ErrorCode::PartlyDeletedChanged));
     assert_eq!(names(&source.join("b")), ["c", "d"]);
     fs::remove_file(source.join("new")).unwrap();
     assert_eq!(delete(&v, &Task::new()), Ok(()));
@@ -342,6 +354,9 @@ fn failures_leave_only_the_source() {
 /// the archive must stay valid although it ends before the bytes already written.
 #[test]
 fn file_that_keeps_changing_is_skipped() {
+    if tools_missing() {
+        return;
+    }
     for format in FORMATS {
         let tmp = tempfile::tempdir().unwrap();
         sample(tmp.path());

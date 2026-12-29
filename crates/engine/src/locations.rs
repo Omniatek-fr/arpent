@@ -117,11 +117,11 @@ fn space(address: &str) -> Option<Space> {
     LocalVolume::new(Path::new(address)).space().ok()
 }
 
-/// Every folder where a file system is mounted.
+/// Every folder where a file system is mounted, and whether it is a network one.
 #[cfg(unix)]
-pub(crate) fn mount_points() -> Vec<String> {
+pub(crate) fn mount_points() -> Vec<(String, bool)> {
     let text = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
-    sys::parse(&text).into_iter().map(|m| m.mount_point).collect()
+    sys::parse(&text).into_iter().map(|m| (m.is_network(), m)).map(|(network, m)| (m.mount_point, network)).collect()
 }
 
 #[cfg(unix)]
@@ -190,7 +190,7 @@ mod sys {
     }
 
     impl Mount {
-        fn is_network(&self) -> bool {
+        pub fn is_network(&self) -> bool {
             matches!(
                 self.fs_type.as_str(),
                 "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "ncpfs" | "afs" | "ceph" | "glusterfs" | "9p" | "virtiofs"

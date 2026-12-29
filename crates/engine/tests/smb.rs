@@ -231,7 +231,7 @@ fn links_followed_by_the_server() {
     for name in ["backups/latest", "backups/2026-12"] {
         let report = ops::delete(&v, &[p(name)], ops::DeleteMode::Permanent, &Task::new()).unwrap();
         assert_eq!((report.files, report.skipped.len()), (0, 1), "{name}");
-        assert!(report.skipped[0].reason.detail.contains("same folder"), "{:?}", report.skipped);
+        assert!(report.skipped[0].reason.detail.contains("are the same on the server"), "{:?}", report.skipped);
     }
     let local = tempfile::tempdir().unwrap();
     let to = LocalVolume::new(local.path());
@@ -243,6 +243,33 @@ fn links_followed_by_the_server() {
     // The files inside the real folder can still go.
     ops::delete(&v, &[p("backups/2026-12/a.txt")], ops::DeleteMode::Permanent, &Task::new()).unwrap();
     assert!(!backup.exists());
+}
+
+/// Samba 4.12 to 4.15 can give one identifier to several folders created at the same moment,
+/// and writes it on the disk: those are not links.
+#[cfg(target_os = "linux")]
+#[test]
+fn folders_with_the_same_identifier() {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let Some(samba) = Samba::start(14460) else { return };
+    let v = samba.volume();
+    for (dir, file) in [("one", "one/a.txt"), ("two", "two/b.txt")] {
+        v.create_dir(&p(dir)).unwrap();
+        put(&v, file, b"x");
+    }
+    let path = |name: &str| CString::new(samba.disk("prive").join(name).as_os_str().as_bytes()).unwrap();
+    let (key, mut value) = (c"user.DOSATTRIB", [0u8; 1024]);
+    // SAFETY: valid C strings, and a buffer of the size given.
+    let copied = unsafe {
+        let n = libc::getxattr(path("one").as_ptr(), key.as_ptr(), value.as_mut_ptr().cast(), value.len());
+        n > 0 && libc::setxattr(path("two").as_ptr(), key.as_ptr(), value.as_ptr().cast(), n as usize, 0) == 0
+    };
+    if !copied {
+        eprintln!("skipped: this server does not keep identifiers on the disk");
+        return;
+    }
+    assert_eq!(v.list_own(&p("one")).unwrap()[0].name, "a.txt");
+    assert_eq!(v.list_own(&p("two")).unwrap()[0].name, "b.txt");
 }
 
 /// Samba gives a short alias to the names that Windows refuses.

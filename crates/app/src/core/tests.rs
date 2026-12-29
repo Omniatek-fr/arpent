@@ -187,8 +187,9 @@ fn new_address_needs_consent() {
     core.list(&share).unwrap();
     first.run("stop");
     announce("iMac 24/7", &second);
-    assert_eq!(server(id).seen_at, Some(second.address()));
+    assert_eq!(server(id).seen_at, None);
     assert_eq!(core.list(&share).unwrap_err().code, ErrorCode::Unreachable);
+    assert_eq!(server(id).seen_at, Some(second.address()));
     // Not even as a guest, however many times it is asked.
     for _ in 0..2 {
         assert_eq!(core.list(&share).unwrap_err().code, ErrorCode::AuthRequired);
@@ -213,6 +214,10 @@ fn saved_account_is_not_replaced_by_a_guest() {
     let core = new_core(home.path());
     assert_eq!(core.servers.connect("n", None).unwrap_err().code, ErrorCode::AuthRequired);
     core.servers.save_settings(core.servers.settings()).unwrap();
+    assert!(fs::read_to_string(&file).unwrap().contains(r#""username": "essai""#));
+    // Typed instead: the keyring still holds the account for the next start.
+    let credentials = typed("essai-mdp", None).map(|c| Credentials { remember: true, ..c });
+    assert_eq!(core.servers.connect("n", credentials).unwrap().access, ServerAccess::Session);
     assert!(fs::read_to_string(&file).unwrap().contains(r#""username": "essai""#));
 }
 

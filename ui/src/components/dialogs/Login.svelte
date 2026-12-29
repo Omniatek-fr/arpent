@@ -21,6 +21,8 @@
   let remember = $state(true);
   let visible = $state(false);
   let working = $state(false);
+  /** Whether the password goes to the new address or to the one known before. */
+  let toNew = $state(true);
   let error = $state.raw<ApiError | null>(null);
   let passwordField = $state<HTMLInputElement>();
 
@@ -36,7 +38,7 @@
     working = true;
     error = null;
     try {
-      const answer = await api.connectServer(server.id, { username, password, remember, address: live.seenAt });
+      const answer = await api.connectServer(server.id, { username, password, remember, address: toNew ? live.seenAt : null });
       finish(answer.error?.code === 'keyringUnavailable');
     } catch (e) {
       const failure = toApiError(e);
@@ -65,8 +67,12 @@
   {#if live.seenAt}
     <div class="moved" role="alert">
       <Icon name="warning" />
-      <p><strong>{t.serverMoved(shown(live.name), shown(live.address), shown(live.seenAt))}</strong><br />{t.serverMovedHint(shown(live.seenAt))}</p>
+      <p><strong>{t.serverMoved(shown(live.name), shown(live.address), shown(live.seenAt))}</strong>{#if toNew}<br />{t.serverMovedHint(shown(live.seenAt))}{/if}</p>
     </div>
+    <fieldset>
+      <label><input type="radio" bind:group={toNew} value={true} />{t.addressNew(shown(live.seenAt))}</label>
+      <label><input type="radio" bind:group={toNew} value={false} />{t.addressKnown(shown(live.address))}</label>
+    </fieldset>
   {:else}<p class="muted">{shown(live.address)}</p>{/if}
   {#if error}<div class="refused" role="alert"><Icon name="warning" /><ErrorText {error} /></div>{/if}
   <label class="row">
@@ -97,6 +103,9 @@
 
 <style>
   .row { display: grid; gap: 4px; }
+  fieldset { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+  fieldset label { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+  fieldset input { margin: 0; accent-color: var(--accent); }
   .secret { position: relative; }
   .secret .field { padding-right: 34px; }
   .secret .tool { position: absolute; right: 1px; top: 1px; }

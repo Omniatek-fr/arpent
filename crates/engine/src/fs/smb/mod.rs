@@ -247,10 +247,14 @@ impl Volume for SmbVolume {
                 // A link to a folder next to it has the right `..`, but the identifier of its target.
                 if let Some(id) = listing.id.filter(|id| !seen.is_alone(parent, name, *id)) {
                     let around = list(&tree, parent).await?.folders;
-                    let names = around.get(&id).filter(|names| names.len() > 1);
-                    if let Some(twin) = names.and_then(|names| names.iter().find(|n| *n != name)) {
-                        let detail = format!("this folder and {twin} are the same folder on the server: one is a link");
-                        return Err(Error::new(ErrorCode::Unsupported, detail));
+                    // Some versions of Samba give one identifier to several folders created at the
+                    // same moment: it is only a suspicion.
+                    for twin in around.get(&id).into_iter().flatten().filter(|n| *n != name) {
+                        let other = if parent.is_empty() { twin.clone() } else { format!("{parent}\\{twin}") };
+                        if is_same_folder(&tree, wire, &other).await? {
+                            let detail = format!("this folder and {twin} are the same on the server: one is a link");
+                            return Err(Error::new(ErrorCode::Unsupported, detail));
+                        }
                     }
                     seen.add(parent.clone(), around);
                 }
@@ -491,6 +495,44 @@ struct Listing {
     id: Option<u64>,
     parent_id: Option<u64>,
     folders: Folders,
+}
+
+/// What two names of one folder have in common.
+#[derive(PartialEq)]
+struct Portrait {
+    times: [u64; 3],
+    content: Vec<(String, u64, Option<i64>, EntryKind)>,
+    folders: Folders,
+}
+
+async fn portrait(tree: &Tree, path: &str) -> Result<Portrait> {
+    let item = open(tree, path, &existing(read_attributes())).await?;
+    let info = request(opened(&item).query_info::<FileNetworkOpenInformation>()).await?;
+    close(&item).await?;
+    let listing = list(tree, path).await?;
+    let mut content: Vec<_> = listing.entries.into_iter().map(|e| (e.name, e.size, e.modified, e.kind)).collect();
+    content.sort_by(|a, b| a.0.cmp(&b.0));
+    let times = [*info.creation_time, *info.last_write_time, *info.change_time];
+    Ok(Portrait { times, content, folders: listing.folders })
+}
+
+/// Whether two names that have the same identifier lead to one folder. In doubt, they do:
+/// a folder that changes all the time cannot be compared.
+async fn is_same_folder(tree: &Tree, a: &str, b: &str) -> Result<bool> {
+    for _ in 0..3 {
+        let first = portrait(tree, a).await?;
+        // Nothing can be lost through a link to an empty folder.
+        if first.content.is_empty() {
+            return Ok(false);
+        }
+        if first == portrait(tree, b).await? {
+            return Ok(true);
+        }
+        if first == portrait(tree, a).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 async fn id_of(tree: &Tree, path: &str) -> Result<u64> {
