@@ -3,6 +3,7 @@ use crate::{Entry, Error, ErrorCode, RelPath, Result, Space};
 use std::io::{Read, Seek, Write};
 
 pub mod local;
+pub mod smb;
 
 pub trait ReadStream: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadStream for T {}
