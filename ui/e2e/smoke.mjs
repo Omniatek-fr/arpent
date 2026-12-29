@@ -1,0 +1,76 @@
+// Drives the built interface with the demonstration engine: sign-in, then the archive
+// flow with both answers. Needs Playwright (local, or global through NODE_PATH).
+// Usage: npm run build && npm run smoke
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { preview } from 'vite';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const server = await preview({ root: fileURLToPath(new URL('..', import.meta.url)), preview: { port: 0 } });
+const url = server.resolvedUrls.local[0];
+const browser = await chromium.launch();
+const problems = [];
+
+try {
+  const page = await browser.newPage({ locale: 'en-US' });
+  page.setDefaultTimeout(15_000);
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  page.on('request', (r) => r.url().startsWith(url) || r.url().startsWith('data:') || problems.push(`outside request: ${r.url()}`));
+  await page.goto(url);
+
+  const place = (name) => page.locator('nav').getByRole('button', { name: new RegExp(`^${name}`) });
+  const row = (name) => page.getByRole('row', { name: new RegExp(`^${name}`) });
+  const dialog = page.getByRole('dialog');
+
+  // A wrong password keeps the dialog open; the right one shows the shares.
+  await place('boreal').click();
+  await dialog.getByLabel('User name').fill('demo');
+  await dialog.locator('#password').fill('wrong');
+  await page.keyboard.press('Enter');
+  await dialog.getByText('User name or password refused').waitFor();
+  await dialog.locator('#password').fill('demo');
+  await page.keyboard.press('Enter');
+  await place('Family').waitFor();
+  assert.equal(await dialog.count(), 0);
+
+  await place('Data').click();
+  await row('Projects').dblclick();
+  const archive = async (name) => {
+    await row(name).click();
+    await page.getByRole('button', { name: 'Compress', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Create the archive' }).click();
+    await page.getByText('Verifying the archive').waitFor();
+    await dialog.getByText('Delete the source folder?').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'No, keep both');
+  };
+
+  // "No", with Escape: both stay.
+  await archive('old website');
+  await page.keyboard.press('Escape');
+  await row('old website\\.zip').waitFor();
+  assert.equal(await row('old website').count(), 2);
+
+  // "Yes": only the archive stays.
+  await archive('house plans');
+  await dialog.getByRole('button', { name: 'Yes, delete the source' }).click();
+  await page.getByText('Source folder deletion').waitFor();
+  await page.waitForFunction(() => ![...document.querySelectorAll('.row .cut.name')].some((n) => n.textContent === 'house plans'));
+  await row('house plans\\.zip').waitFor();
+
+  // An unreadable file: no deletion is offered.
+  await page.getByRole('button', { name: 'Parent folder' }).click();
+  await row('Survey archives').click();
+  await page.getByRole('button', { name: 'Compress', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Create the archive' }).click();
+  await dialog.getByText('Archive created, source folder kept').waitFor();
+  await dialog.getByText('Survey archives/locked.xyz').waitFor();
+  assert.equal(await dialog.getByRole('button', { name: /delete/i }).count(), 0);
+
+  assert.deepEqual(problems, []);
+  console.log('smoke: ok');
+} finally {
+  await browser.close();
+  await server.close();
+}
