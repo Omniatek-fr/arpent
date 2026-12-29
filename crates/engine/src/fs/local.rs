@@ -171,7 +171,7 @@ impl Volume for LocalVolume {
 
     /// `Unsupported` if the trash does not take this item: only a permanent deletion can.
     fn trash(&self, path: &RelPath) -> Result<()> {
-        let refused = |detail: &str| Err(Error::new(ErrorCode::Unsupported, detail).at(path));
+        let refused = |detail: &str| Err(Error::new(ErrorCode::NoTrash, detail).at(path));
         if path.is_root() {
             return refused("the root cannot be removed");
         }
@@ -350,7 +350,7 @@ mod tests {
         rights(0o500);
         let result = (v.can_trash(&item), v.trash(&item).unwrap_err().code);
         rights(0o700);
-        assert_eq!(result, (false, ErrorCode::Unsupported));
+        assert_eq!(result, (false, ErrorCode::NoTrash));
         assert!(tmp.path().join("item/a.txt").exists());
 
         // /proc never takes a trash folder.

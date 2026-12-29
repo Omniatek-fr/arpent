@@ -13,7 +13,7 @@ pub enum DeleteMode {
 /// A link is deleted itself; what it points to is not touched.
 pub fn delete(vol: &dyn Volume, paths: &[RelPath], mode: DeleteMode, task: &Task) -> Result<OpReport> {
     if mode == DeleteMode::Trash && !vol.has_trash() {
-        return Err(Error::new(ErrorCode::Unsupported, "no trash on this storage"));
+        return Err(Error::new(ErrorCode::NoTrash, "no trash on this storage"));
     }
     let paths = distinct(paths);
     if paths.iter().any(RelPath::is_root) {

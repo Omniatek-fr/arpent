@@ -62,14 +62,6 @@ pub trait Volume: Send + Sync {
     fn has_trash(&self) -> bool {
         false
     }
-    /// Whether the server made this name up, because the real one is not possible on Windows.
-    fn is_alias(&self, _name: &str) -> bool {
-        false
-    }
-    /// Fails with `Unsupported` if a folder above `path` is a link that the server follows.
-    fn check_own_ancestors(&self, _path: &RelPath) -> Result<()> {
-        Ok(())
-    }
     /// Whether this item can go to the trash without being copied to another disk. A disk can
     /// have a trash and refuse it for some items.
     fn can_trash(&self, _path: &RelPath) -> bool {
@@ -77,7 +69,7 @@ pub trait Volume: Send + Sync {
     }
     /// Sends a file or a folder to the system trash.
     fn trash(&self, _path: &RelPath) -> Result<()> {
-        Err(Error::new(ErrorCode::Unsupported, "no trash on this storage"))
+        Err(Error::new(ErrorCode::NoTrash, "no trash on this storage"))
     }
     /// Whether new names must follow the Windows rules (see [`crate::path::check_new_name`]).
     fn windows_names(&self) -> bool;

@@ -24,6 +24,8 @@ pub enum ErrorCode {
     IntoItself,
     Cancelled,
     Unsupported,
+    /// This item cannot go to the trash. It can still be deleted permanently.
+    NoTrash,
     /// The source changed since the archive was made: nothing was deleted.
     SourceChanged,
     /// The deletion of an archived source stopped after it began. What was deleted is in the

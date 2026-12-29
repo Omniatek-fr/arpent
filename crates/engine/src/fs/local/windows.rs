@@ -140,5 +140,5 @@ pub fn trash_error(e: trash::Error) -> Error {
     // on this drive, item too large for it, path too long for it, bin not found.
     const REFUSED: [u32; 4] = [0x8027_0036, 0x8027_0037, 0x8027_0038, 0x8027_003A];
     let refused = matches!(&e, trash::Error::Os { code, .. } if REFUSED.contains(&(*code as u32)));
-    Error::new(if refused { ErrorCode::Unsupported } else { ErrorCode::Io }, e.to_string())
+    Error::new(if refused { ErrorCode::NoTrash } else { ErrorCode::Io }, e.to_string())
 }

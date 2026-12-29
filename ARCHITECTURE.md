@@ -13,6 +13,7 @@ crates/app      the application
   servers       known servers, sign-in, shares
   jobs          long operations: one thread each, progress events
   core          what the interface can ask
+  opened        temporary copies of the files opened from a share
   main          Tauri commands, which only forward to core
 ui              Svelte interface; src/lib/api.ts is the contract with crates/app
 e2e             drives the real application on a throwaway Samba server
@@ -24,7 +25,8 @@ Rules that keep files safe, to respect in any change:
 
 - `create_new` and `rename` of a volume never replace anything. Replacing is a decision taken in `ops`.
 - An operation that deletes, moves or archives lists folders with `list_own`, never with `list`: some servers show links as ordinary folders.
+- Such an operation first calls `check_own_ancestors`, and one that copies or archives leaves out the names for which `is_alias` is true: the server hides their real name.
 - Data is only considered written once `WriteStream::finish` returned `Ok`.
-- `archive::delete_source` compares the folder with the manifest of the archive before it deletes anything.
+- `archive::delete_source` compares the folder with the manifest of the archive before it deletes anything. Once a deletion has begun, a new attempt accepts what is already gone, and nothing else.
 - Two locations can lead to the same folder. See `refuse_same_folder` in `core`.
 - A password never appears in an error, a log or a settings file.

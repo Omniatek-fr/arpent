@@ -5,7 +5,7 @@
 export type ErrorCode =
   | 'notFound' | 'alreadyExists' | 'accessDenied' | 'authRequired' | 'badCredentials'
   | 'unreachable' | 'noSpace' | 'readOnly' | 'invalidName' | 'notEmpty' | 'intoItself'
-  | 'cancelled' | 'unsupported' | 'sourceChanged' | 'partlyDeleted' | 'verificationFailed'
+  | 'cancelled' | 'unsupported' | 'noTrash' | 'sourceChanged' | 'partlyDeleted' | 'verificationFailed'
   | 'keyringUnavailable' | 'io';
 
 /** Every rejected promise carries this. */

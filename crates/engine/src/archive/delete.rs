@@ -27,7 +27,7 @@ pub fn delete_source(
         return Err(Error::new(ErrorCode::Unsupported, "the archive does not hold all of this folder").at(dir));
     }
     if to_trash && !vol.can_trash(dir) {
-        return Err(Error::new(ErrorCode::Unsupported, "this folder cannot go to the trash").at(dir));
+        return Err(Error::new(ErrorCode::NoTrash, "this folder cannot go to the trash").at(dir));
     }
     let bytes = manifest.files.iter().map(|f| f.size).sum();
     task.set_total(bytes, manifest.files.len() as u64);

@@ -16,6 +16,7 @@ const errors: Record<ErrorCode, string> = {
   intoItself: 'Un dossier ne peut pas aller dans lui-même. Choisissez une autre destination.',
   cancelled: "L’opération a été annulée.",
   unsupported: "Cette action n’est pas possible sur cet élément.",
+  noTrash: "Cet élément ne peut pas aller à la corbeille. Pour le supprimer définitivement, sélectionnez-le et appuyez sur Maj+Suppr.",
   sourceChanged: "Ce fichier a changé pendant l’opération. Il est resté en place.",
   partlyDeleted: "Une partie du dossier source a été supprimée. Tout ce qui a été supprimé est dans l’archive. Vous pouvez relancer la suppression.",
   verificationFailed: "La copie diffère de la source. La source a été gardée.",

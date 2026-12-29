@@ -25,11 +25,11 @@ Arpent est une application de bureau pour Linux et Windows. L'arpent est une anc
 - Un déplacement vers un autre disque supprime la source après contrôle de la copie.
 - La source d'une archive se supprime seulement si l'archive contient tout et si rien n'a changé depuis. Au moindre écart, rien n'est supprimé.
 - Les liens symboliques ne sont jamais suivis.
-- Sur un disque local, les éléments supprimés vont à la corbeille. **Un partage réseau n'a pas de corbeille : la suppression y est définitive.** La fenêtre le rappelle à chaque fois.
+- Sur un disque local, les éléments supprimés vont à la corbeille. **Un partage réseau n'a pas de corbeille, une clé USB sous Windows non plus : la suppression y est définitive.** La fenêtre le rappelle à chaque fois.
 
 ## Mots de passe
 
-Ils vont dans le trousseau du système : Gestionnaire d'identifiants sous Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) sous Linux. Sans trousseau, Arpent les garde en mémoire jusqu'à sa fermeture. Un mot de passe mémorisé est envoyé seulement à l'adresse pour laquelle il a été saisi. Arpent n'envoie aucune donnée à qui que ce soit.
+Ils vont dans le trousseau du système : Gestionnaire d'identifiants sous Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) sous Linux. Sans trousseau, Arpent les garde en mémoire jusqu'à sa fermeture. Un mot de passe mémorisé est envoyé seulement à l'adresse pour laquelle il a été saisi ; Arpent s'en sert pour se reconnecter à chaque démarrage. Arpent n'envoie aucune donnée à qui que ce soit.
 
 ## Installation
 

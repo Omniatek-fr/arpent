@@ -18,6 +18,7 @@ export const en: Dict = {
     intoItself: 'A folder cannot go into itself. Choose another destination.',
     cancelled: 'The operation was cancelled.',
     unsupported: 'This action is not possible on this item.',
+    noTrash: 'This item cannot go to the trash. To delete it permanently, select it and press Shift+Delete.',
     sourceChanged: 'This file changed during the operation. It was left in place.',
     partlyDeleted: 'A part of the source folder was deleted. Everything deleted is in the archive. You can start the deletion again.',
     verificationFailed: 'The copy differs from the source. The source was kept.',

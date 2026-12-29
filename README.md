@@ -25,11 +25,11 @@ Arpent is a desktop application for Linux and Windows. An *arpent* is an old Fre
 - Moving to another disk deletes the source only after the copy was checked.
 - The source of an archive can only be deleted if everything is in the archive, and only if nothing changed since. If a single file differs, nothing is deleted.
 - Symbolic links are never followed.
-- On a local disk, deleted items go to the trash. **A network share has no trash: there, deleting is permanent.** The dialog says so each time.
+- On a local disk, deleted items go to the trash. **Network shares have no trash, nor do USB sticks on Windows: there, deleting is permanent.** The dialog says so each time.
 
 ## Passwords
 
-They go to the keyring of your system: Credential Manager on Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) on Linux. Without a keyring, Arpent keeps them in memory until it closes. A saved password is only sent to the address it was typed for. Arpent sends no data to anyone.
+They go to the keyring of your system: Credential Manager on Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) on Linux. Without a keyring, Arpent keeps them in memory until it closes. A saved password is only sent to the address it was typed for, and Arpent uses it to reconnect at each start. Arpent sends no data to anyone.
 
 ## Install
 
