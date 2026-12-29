@@ -1,0 +1,188 @@
+/* A surveyor's plan: pale paper, thin ink lines, graduated scales, and hatching for
+   what needs attention. One accent, kept for actions and the selection. */
+:root {
+  --plane: #e9eeec;
+  --surface: #fafcfb;
+  --raised: #ffffff;
+  --ink: #15211f;
+  --ink-2: #475653;
+  --ink-3: #5c6b67;
+  --line: #d2dad7;
+  --line-2: #98a6a2;
+  --control: #7c8b87;
+  --hover: #e3eae7;
+  --accent: #0d6170;
+  --accent-2: #0a4c58;
+  --on-accent: #ffffff;
+  --wash: #d3e6e8;
+  --wash-weak: #e8f1f1;
+  --gauge: #2f7383;
+  --gauge-off: #97a5a1;
+  --full: #c2461d;
+  --full-ink: #9a3412;
+  --danger: #ad2b20;
+  --danger-2: #8c2018;
+  --danger-wash: #f9e8e4;
+  --shadow: 0 1px 2px rgb(21 33 31 / 0.08), 0 8px 24px rgb(21 33 31 / 0.16);
+  --scrim: rgb(21 33 31 / 0.35);
+
+  /* Categories: order and steps checked for colour vision and contrast. */
+  --cat-video: #3f78b8;
+  --cat-image: #d9743a;
+  --cat-audio: #1f9e8a;
+  --cat-document: #cf9a1c;
+  --cat-archive: #c96a9a;
+  --cat-diskImage: #4a8f3c;
+  --cat-code: #7a62c4;
+  --cat-program: #cc5250;
+  --cat-other: #8b9693;
+
+  --row: 28px;
+  --radius: 3px;
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, Ubuntu, Cantarell, 'Noto Sans', sans-serif;
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --plane: #0f1516;
+  --surface: #161c1d;
+  --raised: #1e2627;
+  --ink: #e3eae8;
+  --ink-2: #a9b6b3;
+  --ink-3: #8d9b98;
+  --line: #2b3536;
+  --line-2: #52605f;
+  --control: #6f7f7c;
+  --hover: #232c2d;
+  --accent: #62b6c5;
+  --accent-2: #86cbd7;
+  --on-accent: #06191d;
+  --wash: #1c4048;
+  --wash-weak: #192b2f;
+  --gauge: #4b9bab;
+  --gauge-off: #5b6967;
+  --full: #e9764a;
+  --full-ink: #f3a07e;
+  --danger: #f0897d;
+  --danger-2: #f7aaa1;
+  --danger-wash: #3a211e;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 28px rgb(0 0 0 / 0.5);
+  --scrim: rgb(0 0 0 / 0.55);
+
+  --cat-video: #4f8ccb;
+  --cat-image: #d9743a;
+  --cat-audio: #1f9e8a;
+  --cat-document: #c9941f;
+  --cat-archive: #cc5f94;
+  --cat-diskImage: #4f9a40;
+  --cat-code: #8f7bd6;
+  --cat-program: #d65f5c;
+  --cat-other: #76827f;
+  color-scheme: dark;
+}
+/* Before the settings are read. */
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) { background: #0f1516; }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  background: var(--plane);
+  color: var(--ink);
+  font: 13px/1.4 var(--font);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 600; text-wrap: balance; }
+ul, ol { list-style: none; }
+button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+::selection { background: var(--accent); color: var(--on-accent); }
+input { caret-color: var(--accent); }
+* { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--ink);
+  white-space: nowrap;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.btn:hover:not(:disabled) { background: var(--hover); border-color: var(--ink-2); }
+.btn:active:not(:disabled) { background: var(--wash); }
+.btn:disabled { color: var(--ink-3); border-color: var(--line); background: transparent; opacity: 0.75; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-2); border-color: var(--accent-2); }
+.btn.primary:disabled { background: var(--hover); border-color: var(--line); color: var(--ink-3); }
+.btn.danger { background: transparent; border-color: var(--danger); color: var(--danger); font-weight: 600; }
+.btn.danger:hover:not(:disabled) { background: var(--danger-wash); color: var(--danger-2); border-color: var(--danger-2); }
+.btn.small { height: 24px; padding: 0 8px; }
+
+/* Icon alone, or a quiet text button in a bar. */
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background-color 120ms ease-out;
+}
+.tool:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.tool:active:not(:disabled), .tool[aria-pressed='true'], .tool[aria-expanded='true'] { background: var(--wash); color: var(--ink); }
+.tool:disabled { opacity: 0.45; }
+
+.field {
+  height: 30px;
+  width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--raised);
+  user-select: text;
+}
+.field:focus-visible { border-color: var(--accent); outline-offset: 0; }
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.link:hover { color: var(--accent-2); }
+.muted { color: var(--ink-2); }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* A name from a disk keeps its own direction and never affects the text around it. */
+.name { unicode-bidi: isolate; }
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}

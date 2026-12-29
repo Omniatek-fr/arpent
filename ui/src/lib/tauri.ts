@@ -1,0 +1,50 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { Api, Job, Server } from './api';
+
+/** `listen` answers later; the returned function works before that too. */
+function on<T>(event: string, callback: (payload: T) => void): () => void {
+  const stop = listen<T>(event, (e) => callback(e.payload));
+  return () => void stop.then((off) => off());
+}
+
+export const tauriApi: Api = {
+  localLocations: () => invoke('local_locations'),
+
+  servers: () => invoke('servers'),
+  discover: () => invoke('discover'),
+  addServer: (address) => invoke('add_server', { address }),
+  connectServer: (id, credentials) => invoke('connect_server', { id, credentials }),
+  forgetServer: (id) => invoke('forget_server', { id }),
+
+  list: (target) => invoke('list', { target }),
+  createDir: (parent, name) => invoke('create_dir', { parent, name }),
+  rename: (target, newName) => invoke('rename', { target, newName }),
+  openFile: (target) => invoke('open_file', { target }),
+  revealInSystem: (target) => invoke('reveal_in_system', { target }),
+
+  startScan: (location) => invoke('start_scan', { location }),
+  scanInfo: (location) => invoke('scan_info', { location }),
+  treemap: (target, width, height) => invoke('treemap', { target, width, height }),
+  topFiles: (target, count) => invoke('top_files', { target, count }),
+  categories: (target) => invoke('categories', { target }),
+
+  checkTransfer: (sources, destination) => invoke('check_transfer', { sources, destination }),
+  startTransfer: (kind, sources, destination, conflict) =>
+    invoke('start_transfer', { kind, sources, destination, conflict }),
+  startDelete: (targets, permanent) => invoke('start_delete', { targets, permanent }),
+
+  planArchive: (target) => invoke('plan_archive', { target }),
+  startArchive: (target, name, format) => invoke('start_archive', { target, name, format }),
+  deleteArchiveSource: (jobId) => invoke('delete_archive_source', { jobId }),
+
+  jobs: () => invoke('jobs'),
+  cancelJob: (id) => invoke('cancel_job', { id }),
+  dismissJob: (id) => invoke('dismiss_job', { id }),
+
+  settings: () => invoke('settings'),
+  saveSettings: (settings) => invoke('save_settings', { settings }),
+
+  onJob: (callback) => on<Job>('job', callback),
+  onServers: (callback) => on<Server[]>('servers', callback),
+};
