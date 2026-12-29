@@ -19,6 +19,10 @@ mdns-sd = { version = "0.23", default-features = false, features = ["logging"] }
 quick-xml = "0.43"
 socket2 = "0.6"
 uuid = { version = "1", features = ["v4"] }
+tokio.workspace = true
+smb.workspace = true
+sspi.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]

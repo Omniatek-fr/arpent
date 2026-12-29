@@ -17,6 +17,10 @@ thiserror = "2"
 log = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 tempfile = "3"
+# The published 0.13.0 can neither list the shares of a Samba server nor log on as guest.
+smb = { git = "https://github.com/afiffon/smb-rs", rev = "e818fa259e324a0a629024e1ce9ce817296871e1", default-features = false, features = ["async", "sign", "encrypt"] }
+# Same version as the one `smb` pins: its types are part of the `smb` API.
+sspi = { version = "=0.24.0", default-features = false }
 
 [profile.release]
 strip = "symbols"
