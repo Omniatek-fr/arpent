@@ -80,6 +80,7 @@ export const en: Dict = {
   noShares: 'This server shows no share to this account.',
   noServers: 'No server found. Add one by its name or address.',
   searchServers: 'Look for servers',
+  searching: 'Looking for servers…',
   addServer: 'Add a server',
   addServerLabel: 'Name or address',
   addServerHint: 'Examples: nas, nas.local, 192.0.2.10',

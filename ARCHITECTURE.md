@@ -1,0 +1,30 @@
+# Architecture
+
+```
+crates/engine   everything that is not interface; synchronous, no Tauri
+  fs/           the Volume trait; local disks; SMB client
+  scan/         sizes of folders, treemap, saved scans
+  ops/          copy, move, delete
+  archive/      ZIP and 7z, read back and compared
+  discovery     mDNS and WS-Discovery
+  credentials   system keyring
+  settings      settings and known servers
+crates/app      the application
+  servers       known servers, sign-in, shares
+  jobs          long operations: one thread each, progress events
+  core          what the interface can ask
+  main          Tauri commands, which only forward to core
+ui              Svelte interface; src/lib/api.ts is the contract with crates/app
+e2e             drives the real application on a throwaway Samba server
+```
+
+Everything goes through `fs::Volume`: scans, copies and archives do not know whether they work on a disk or on a share. Another kind of storage is one more implementation of this trait.
+
+Rules that keep files safe, to respect in any change:
+
+- `create_new` and `rename` of a volume never replace anything. Replacing is a decision taken in `ops`.
+- An operation that deletes, moves or archives lists folders with `list_own`, never with `list`: some servers show links as ordinary folders.
+- Data is only considered written once `WriteStream::finish` returned `Ok`.
+- `archive::delete_source` compares the folder with the manifest of the archive before it deletes anything.
+- Two locations can lead to the same folder. See `refuse_same_folder` in `core`.
+- A password never appears in an error, a log or a settings file.

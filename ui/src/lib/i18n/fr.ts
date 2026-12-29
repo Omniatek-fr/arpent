@@ -82,6 +82,7 @@ export const fr = {
   noShares: 'Ce serveur ne montre aucun partage à ce compte.',
   noServers: "Aucun serveur trouvé. Ajoutez-en un par son nom ou son adresse.",
   searchServers: 'Chercher des serveurs',
+  searching: 'Recherche des serveurs en cours…',
   addServer: 'Ajouter un serveur',
   addServerLabel: 'Nom ou adresse',
   addServerHint: 'Exemples\u00a0: nas, nas.local, 192.0.2.10',

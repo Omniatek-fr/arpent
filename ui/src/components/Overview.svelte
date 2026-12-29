@@ -128,7 +128,7 @@
     </section>
   {:else}
     {#if app.ready}
-      <section><h2>{t.servers}</h2><p class="muted empty">{app.discovering ? t.searchServers + '…' : t.noServers}</p></section>
+      <section><h2>{t.servers}</h2><p class="muted empty">{app.discovering ? t.searching : t.noServers}</p></section>
     {/if}
   {/each}
 </div>
