@@ -183,8 +183,7 @@ impl Jobs {
                 }
             }
             Err(e) => {
-                slot.job.state =
-                    if e.code == ErrorCode::Cancelled { JobState::Cancelled } else { JobState::Failed };
+                slot.job.state = if e.code == ErrorCode::Cancelled { JobState::Cancelled } else { JobState::Failed };
                 slot.job.error = Some(e);
             }
         }

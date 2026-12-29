@@ -168,7 +168,9 @@ impl Servers {
         drop(stored);
         let shares: HashMap<String, Vec<Location>> =
             self.slots().iter().map(|(id, s)| (id.clone(), s.view.shares.clone())).collect();
-        if let Err(e) = serde_json::to_vec(&shares).map_err(Into::into).and_then(|b| std::fs::write(&self.shares_file, b)) {
+        if let Err(e) =
+            serde_json::to_vec(&shares).map_err(Into::into).and_then(|b| std::fs::write(&self.shares_file, b))
+        {
             log::warn!("the list of shares could not be saved: {e}");
         }
     }
@@ -308,13 +310,9 @@ impl Servers {
                 });
             };
             username = Some(credentials.username.clone());
-            access = if view.access == ServerAccess::Saved && !is_new {
-                ServerAccess::Saved
-            } else {
-                ServerAccess::Session
-            };
-            let login =
-                SmbLogin::User(SmbCredentials::new(credentials.username.clone(), credentials.password.clone()));
+            access =
+                if view.access == ServerAccess::Saved && !is_new { ServerAccess::Saved } else { ServerAccess::Session };
+            let login = SmbLogin::User(SmbCredentials::new(credentials.username.clone(), credentials.password.clone()));
             let opened = open(&address, login).map_err(|e| match &seen_at {
                 Some(seen) if !is_new && e.code == ErrorCode::Unreachable => {
                     Error::new(ErrorCode::AuthRequired, format!("{} is now at {seen}", view.name))
@@ -458,7 +456,8 @@ fn open(address: &str, login: SmbLogin) -> Result<Opened> {
     let mut shares = Vec::new();
     for group in names.chunks(8) {
         let read: Vec<_> = std::thread::scope(|scope| {
-            let threads: Vec<_> = group.iter().map(|name| (name, scope.spawn(|| read_share(&connection, name)))).collect();
+            let threads: Vec<_> =
+                group.iter().map(|name| (name, scope.spawn(|| read_share(&connection, name)))).collect();
             threads.into_iter().map(|(name, t)| (name, t.join())).collect()
         });
         for (name, result) in read {

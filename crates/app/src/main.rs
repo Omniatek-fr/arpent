@@ -23,7 +23,10 @@ use tauri_plugin_opener::OpenerExt;
 type Shared<'a> = State<'a, Arc<Core>>;
 
 /// The engine blocks: it never runs on the threads of the interface.
-async fn away<T: Send + 'static>(core: &Shared<'_>, work: impl FnOnce(Arc<Core>) -> Result<T> + Send + 'static) -> Result<T> {
+async fn away<T: Send + 'static>(
+    core: &Shared<'_>,
+    work: impl FnOnce(Arc<Core>) -> Result<T> + Send + 'static,
+) -> Result<T> {
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || work(core))
         .await

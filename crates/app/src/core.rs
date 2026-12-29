@@ -192,7 +192,9 @@ impl Core {
         }
         let name = target.path.file_name().ok_or_else(|| unknown(&target.location))?.to_owned();
         if may_run(&name) {
-            return Err(Error::new(ErrorCode::Unsupported, "a program is not started from a share: copy it first").at(name));
+            return Err(
+                Error::new(ErrorCode::Unsupported, "a program is not started from a share: copy it first").at(name)
+            );
         }
         let core = self.clone();
         self.jobs.start(JobKind::Open, name.clone(), target.location, move |job| {
@@ -389,7 +391,12 @@ impl Core {
         Ok((first.location.clone(), targets.iter().map(|t| t.path.clone()).collect()))
     }
 
-    pub fn check_transfer(&self, kind: TransferKind, sources: &[Target], destination: &Target) -> Result<TransferCheck> {
+    pub fn check_transfer(
+        &self,
+        kind: TransferKind,
+        sources: &[Target],
+        destination: &Target,
+    ) -> Result<TransferCheck> {
         let (location, paths) = Self::one_location(sources)?;
         let (src, dst) = (self.volume(&location)?, self.volume(&destination.location)?);
         let same = location == destination.location;
@@ -569,10 +576,51 @@ fn refuse_same_folder(
 /// Files that the system would execute instead of showing.
 fn may_run(name: &str) -> bool {
     const SCRIPTS: &[&str] = &[
-        "exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "scr", "pif", "cpl",
-        "msi", "msp", "msc", "reg", "lnk", "url", "jar", "sh", "bash", "zsh", "run", "desktop", "appimage", "py", "pyw",
-        "pl", "rb", "chm", "scf", "inf", "application", "gadget", "website", "settingcontent-ms", "library-ms",
-        "search-ms", "deb", "rpm", "flatpakref",
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "scr",
+        "pif",
+        "cpl",
+        "msi",
+        "msp",
+        "msc",
+        "reg",
+        "lnk",
+        "url",
+        "jar",
+        "sh",
+        "bash",
+        "zsh",
+        "run",
+        "desktop",
+        "appimage",
+        "py",
+        "pyw",
+        "pl",
+        "rb",
+        "chm",
+        "scf",
+        "inf",
+        "application",
+        "gadget",
+        "website",
+        "settingcontent-ms",
+        "library-ms",
+        "search-ms",
+        "deb",
+        "rpm",
+        "flatpakref",
     ];
     let name = name.trim_end_matches([' ', '.']);
     let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
@@ -581,8 +629,7 @@ fn may_run(name: &str) -> bool {
 
 /// A name from a share, made acceptable for a local file.
 fn local_name(name: &str) -> String {
-    let clean: String =
-        name.chars().map(|c| if c < ' ' || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let clean: String = name.chars().map(|c| if c < ' ' || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     let clean = clean.trim_end_matches([' ', '.']);
     if check_new_name(clean, true).is_ok() { clean.to_owned() } else { format!("_{clean}") }
 }

@@ -25,3 +25,10 @@ sspi = { version = "=0.24.0", default-features = false }
 [profile.release]
 strip = "symbols"
 lto = "thin"
+
+# Unusably slow without optimization, in tests and in a development build.
+[profile.dev.package]
+blake3 = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+lzma-rust2 = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }

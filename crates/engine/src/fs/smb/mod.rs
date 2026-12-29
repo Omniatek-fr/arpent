@@ -10,7 +10,8 @@ use crate::{Entry, EntryKind, Error, ErrorCode, ReadStream, RelPath, Result, Spa
 use ::smb::{
     CreateDisposition, CreateOptions, Directory, FileAccessMask, FileAttributeTagInformation, FileAttributes,
     FileBasicInformation, FileCreateArgs, FileFsFullSizeInformation, FileIdBothDirectoryInformation, FileIdInformation,
-    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation, ReparseTag, Resource, ResourceHandle, ShareAccessFlags, Tree,
+    FileInternalInformation, FileNetworkOpenInformation, FileRenameInformation, ReparseTag, Resource, ResourceHandle,
+    ShareAccessFlags, Tree,
     binrw_util::prelude::FileTime,
     rpc::{
         interface::{ShareKind, SrvSvc},
