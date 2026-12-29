@@ -21,11 +21,21 @@ use ::smb::{
 use error::{CANNOT_DELETE, DEFERRED, from_smb, status};
 use futures_util::StreamExt;
 use link::{Dialer, Link, REQUEST_LIMIT, request, start};
-use std::{fmt, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::time::{Instant, sleep, timeout};
 use zeroize::Zeroizing;
 
 const LIST_BUFFER: u32 = 256 << 10;
+/// Enough for `.`, `..` and a few names.
+const IDS_BUFFER: u32 = 4 << 10;
+/// How long `list_own` believes what it saw in a folder. Short: a link made meanwhile would
+/// not be noticed. Long enough not to list a folder again for each of its subfolders.
+const SEEN: Duration = Duration::from_secs(2);
 
 /// `username` may be `name`, `DOMAIN\name` or `name@domain`. The password is wiped from
 /// memory when this is dropped, and never printed.
@@ -90,7 +100,7 @@ impl SmbServer {
 
     /// Opens a share, which checks that it exists and that the user may enter.
     pub fn volume(&self, share: &str) -> Result<SmbVolume> {
-        let volume = SmbVolume { server: self.clone(), share: share.into() };
+        let volume = SmbVolume { server: self.clone(), share: share.into(), seen: Default::default() };
         volume.look(|_, _| async { Ok(()) }).map_err(|e| e.at(share))?;
         Ok(volume)
     }
@@ -117,6 +127,32 @@ async fn list_shares(tree: &Tree, host: &str) -> Result<Vec<ShareInfo>> {
 pub struct SmbVolume {
     server: SmbServer,
     share: Arc<str>,
+    seen: Arc<Seen>,
+}
+
+/// Names of the folders found in a folder, by identifier. Several names for one identifier:
+/// links next to their target.
+type Folders = HashMap<u64, Vec<String>>;
+
+/// What `list_own` saw lately, by path.
+#[derive(Default)]
+struct Seen(Mutex<HashMap<String, (Instant, Folders)>>);
+
+impl Seen {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Folders)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn add(&self, dir: String, folders: Folders) {
+        let mut seen = self.lock();
+        seen.retain(|_, (when, _)| when.elapsed() < SEEN);
+        seen.insert(dir, (Instant::now(), folders));
+    }
+    /// False when in doubt, and `dir` has to be listed again.
+    fn is_alone(&self, dir: &str, name: &str, id: u64) -> bool {
+        let seen = self.lock();
+        let folders = seen.get(dir).filter(|(when, _)| when.elapsed() < SEEN).map(|(_, folders)| folders);
+        folders.and_then(|f| f.get(&id)).is_some_and(|names| *names == [name])
+    }
 }
 
 impl SmbVolume {
@@ -198,23 +234,63 @@ impl Volume for SmbVolume {
 
     fn list_own(&self, dir: &RelPath) -> Result<Vec<Entry>> {
         let Some(parent) = dir.parent() else { return self.list(dir) };
-        let (wire, parent) = (wire(dir)?, wire(&parent)?);
+        let paths = Arc::new((wire(dir)?, wire(&parent)?, dir.file_name().unwrap_or_default().to_owned()));
+        let seen = self.seen.clone();
         self.look(move |_, tree| {
-            let (wire, parent) = (wire.clone(), parent.clone());
+            let (paths, seen) = (paths.clone(), seen.clone());
             async move {
-                let listing = list(&tree, &wire).await?;
-                // Samba follows links by itself. What betrays them is `..`: seen from the
-                // target of a link, it is not the folder that holds the link.
-                if let (Some(own), Some(up)) = (listing.id, listing.parent_id)
-                    && id_of(&tree, &wire).await? == own
-                    && id_of(&tree, &parent).await? != up
-                {
+                let (wire, parent, name) = &*paths;
+                let listing = list(&tree, wire).await?;
+                if is_elsewhere(&tree, wire, parent, listing.id, listing.parent_id).await? {
                     return Err(Error::new(ErrorCode::Unsupported, "a link to another folder, followed by the server"));
                 }
+                // A link to a folder next to it has the right `..`, but the identifier of its target.
+                if let Some(id) = listing.id.filter(|id| !seen.is_alone(parent, name, *id)) {
+                    let around = list(&tree, parent).await?.folders;
+                    let names = around.get(&id).filter(|names| names.len() > 1);
+                    if let Some(twin) = names.and_then(|names| names.iter().find(|n| *n != name)) {
+                        let detail = format!("this folder and {twin} are the same folder on the server: one is a link");
+                        return Err(Error::new(ErrorCode::Unsupported, detail));
+                    }
+                    seen.add(parent.clone(), around);
+                }
+                seen.add(wire.clone(), listing.folders);
                 Ok(listing.entries)
             }
         })
         .map_err(|e| e.at(dir))
+    }
+
+    fn check_own_ancestors(&self, dir: &RelPath) -> Result<()> {
+        // A new operation begins: it must not rely on what an older one saw.
+        self.seen.lock().clear();
+        let mut dir = dir.clone();
+        while let Some(parent) = dir.parent() {
+            let paths = Arc::new((wire(&dir)?, wire(&parent)?));
+            let linked = self.look(move |_, tree| {
+                let paths = paths.clone();
+                async move {
+                    let (id, parent_id) = ids(&tree, &paths.0).await?;
+                    is_elsewhere(&tree, &paths.0, &paths.1, id, parent_id).await
+                }
+            });
+            match linked {
+                Ok(true) => {
+                    let detail = format!("{dir} is a link to another folder, followed by the server");
+                    return Err(Error::new(ErrorCode::Unsupported, detail));
+                }
+                Err(e) if e.code == ErrorCode::Unreachable => return Err(e.at(&dir)),
+                // Typically a folder that may be crossed but not listed: nothing is certain.
+                Err(e) => log::debug!("cannot tell whether {dir} is a link: {e}"),
+                Ok(false) => {}
+            }
+            dir = parent;
+        }
+        Ok(())
+    }
+
+    fn is_alias(&self, name: &str) -> bool {
+        is_alias(name)
     }
 
     fn stat(&self, path: &RelPath) -> Result<Entry> {
@@ -353,6 +429,20 @@ fn wire(path: &RelPath) -> Result<String> {
     Ok(path.as_str().replace('/', "\\"))
 }
 
+/// The names that Samba makes up (`mangling method = hash2`, the default) for those that
+/// Windows does not accept, such as `ATGFNN~Y.MKV`. A real name can look like that too.
+fn is_alias(name: &str) -> bool {
+    let plain = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit();
+    let kept = |c: u8| plain(c) || b"_-$~".contains(&c);
+    let (stem, extension) = name.split_once('.').map_or((name, "X"), |(s, e)| (s, e));
+    let [start @ .., b'~', last] = stem.as_bytes() else { return false };
+    start.len() == 6
+        && start.iter().all(|c| kept(*c))
+        && plain(*last)
+        && (1..=3).contains(&extension.len())
+        && extension.bytes().all(kept)
+}
+
 fn read_attributes() -> FileAccessMask {
     FileAccessMask::new().with_file_read_attributes(true)
 }
@@ -400,6 +490,7 @@ struct Listing {
     /// Identifiers of the folder and of the one above, when the server tells them.
     id: Option<u64>,
     parent_id: Option<u64>,
+    folders: Folders,
 }
 
 async fn id_of(tree: &Tree, path: &str) -> Result<u64> {
@@ -409,37 +500,80 @@ async fn id_of(tree: &Tree, path: &str) -> Result<u64> {
     Ok(info.index_number)
 }
 
-async fn list(tree: &Tree, path: &str) -> Result<Listing> {
+/// Samba follows links by itself. What betrays them is `..`: seen from the target of a link,
+/// it is not the folder that holds the link. `id` and `parent_id`: `.` and `..` as listed.
+async fn is_elsewhere(tree: &Tree, path: &str, parent: &str, id: Option<u64>, parent_id: Option<u64>) -> Result<bool> {
+    let (Some(id), Some(parent_id)) = (id, parent_id) else { return Ok(false) };
+    Ok(id_of(tree, path).await? == id && id_of(tree, parent).await? != parent_id)
+}
+
+/// 0 and the largest number: the server does not know.
+fn told(id: u64) -> Option<u64> {
+    Some(id).filter(|id| *id != 0 && *id != u64::MAX)
+}
+
+async fn open_dir(tree: &Tree, path: &str) -> Result<Arc<Directory>> {
     let access = FileAccessMask::new().with_file_read_data(true).with_synchronize(true);
     let args =
         existing(access).with_options(CreateOptions::new().with_directory_file(true).with_open_reparse_point(true));
     let Resource::Directory(dir) = open(tree, path, &args).await? else {
         return Err(Error::new(ErrorCode::Unsupported, "is not a folder"));
     };
-    let dir = Arc::new(dir);
-    let mut entries = Vec::new();
+    Ok(Arc::new(dir))
+}
+
+async fn close_dir(dir: &Directory) -> Result<()> {
+    request(dir.close()).await.or_else(|e| if e.detail == DEFERRED { Ok(()) } else { Err(e) })
+}
+
+/// The identifiers of `.` and `..`, which come first, without reading the whole folder.
+async fn ids(tree: &Tree, path: &str) -> Result<(Option<u64>, Option<u64>)> {
+    let dir = open_dir(tree, path).await?;
     let (mut id, mut parent_id) = (None, None);
+    {
+        let mut found =
+            request(Directory::query_with_options::<FileIdBothDirectoryInformation>(&dir, "*", IDS_BUFFER)).await?;
+        while let Some(item) = request(async { found.next().await.transpose() }).await? {
+            match String::from_utf16_lossy(&item.file_name).as_str() {
+                "." => id = told(item.file_id),
+                ".." => parent_id = told(item.file_id),
+                _ => break,
+            }
+        }
+    }
+    close_dir(&dir).await?;
+    Ok((id, parent_id))
+}
+
+async fn list(tree: &Tree, path: &str) -> Result<Listing> {
+    let dir = open_dir(tree, path).await?;
+    let mut entries = Vec::new();
+    let (mut id, mut parent_id, mut folders) = (None, None, Folders::new());
     {
         let mut found =
             request(Directory::query_with_options::<FileIdBothDirectoryInformation>(&dir, "*", LIST_BUFFER)).await?;
         while let Some(item) = request(async { found.next().await.transpose() }).await? {
             let name = String::from_utf16_lossy(&item.file_name);
             if name == "." || name == ".." {
-                let told = Some(item.file_id).filter(|id| *id != 0 && *id != u64::MAX);
-                *(if name == "." { &mut id } else { &mut parent_id }) = told;
+                *(if name == "." { &mut id } else { &mut parent_id }) = told(item.file_id);
                 continue;
             }
             let addressable = String::from_utf16(&item.file_name).is_ok()
                 && RelPath::root().join(&name).is_ok_and(|p| wire(&p).is_ok());
             let kind = kind(item.file_attributes, item.reparse_tag.map(|t| t as u32));
+            if kind == EntryKind::Dir
+                && let Some(id) = told(item.file_id)
+            {
+                folders.entry(id).or_default().push(name.clone());
+            }
             entries.push(Entry {
                 addressable,
                 ..entry(name, kind, item.file_attributes, item.end_of_file, item.last_write_time)
             });
         }
     }
-    request(dir.close()).await.or_else(|e| if e.detail == DEFERRED { Ok(()) } else { Err(e) })?;
-    Ok(Listing { entries, id, parent_id })
+    close_dir(&dir).await?;
+    Ok(Listing { entries, id, parent_id, folders })
 }
 
 async fn stat(tree: &Tree, path: &str, name: String) -> Result<Entry> {

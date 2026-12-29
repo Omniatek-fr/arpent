@@ -1,5 +1,5 @@
 //! Copy and move.
-use super::{OpReport, absorb, child, distinct, measure};
+use super::{OpReport, absorb, child, distinct, measure, own};
 use crate::{Entry, EntryKind, Error, ErrorCode, RelPath, Result, Task, Volume, path::check_new_name};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -129,12 +129,16 @@ fn run(
         // An item onto itself: there is nothing to do, and nothing must be touched.
         sources.retain(|s| !is_already_in(src, s, dst, &place.dir, same_volume));
     }
+    let mut report = OpReport::default();
+    if place.mode != Mode::Copy {
+        sources = own(src, sources, &mut report.skipped, task)?;
+    }
     let mut t = Transfer {
         src,
         dst,
         same_volume,
         task,
-        report: OpReport::default(),
+        report,
         expected_files: 0,
         expected_bytes: 0,
         copied: 0,
@@ -259,6 +263,14 @@ impl<'a> Transfer<'a> {
             return Ok(false);
         }
         match self.src.remove_dir(&f.from) {
+            // The two folders can be one, reached two ways: it is put back.
+            Ok(()) if !f.place.fresh && is_gone(self.dst, &f.place.dir) => {
+                if let Err(e) = self.dst.create_dir(&f.place.dir) {
+                    absorb(&mut self.report.skipped, &f.from, e)?;
+                }
+                self.keep_date(&f.place.dir, f.folder.modified);
+                Ok(false)
+            }
             Ok(()) => Ok(true),
             Err(e) => absorb(&mut self.report.skipped, &f.from, e).map(|()| false),
         }
@@ -303,6 +315,7 @@ impl<'a> Transfer<'a> {
             Ok(Step::Done { path, bytes }) => {
                 self.report.files += 1;
                 self.report.bytes += bytes;
+                self.report.unmeasured |= entry.kind == EntryKind::Dir;
                 self.count(&entry, mode);
                 Ok(Step::Done { path, bytes })
             }
@@ -346,6 +359,7 @@ impl<'a> Transfer<'a> {
         let mergeable = is_dir && existing == EntryKind::Dir;
         let replaceable = !is_dir && matches!(existing, EntryKind::File | EntryKind::Symlink);
         match conflict {
+            Conflict::KeepBoth if self.src.is_alias(name) => Err(real_name_unknown(from)),
             Conflict::KeepBoth => free(self.free_name(&place.dir, name, is_dir)?),
             _ if mergeable => Ok(Destination { path, exists: true, conflict }),
             Conflict::Replace if replaceable => Ok(Destination { path, exists: true, conflict }),
@@ -387,6 +401,9 @@ impl<'a> Transfer<'a> {
     }
 
     fn copy(&mut self, from: &RelPath, entry: &Entry, place: &Place, mode: Mode) -> Result<Step> {
+        if from.file_name().is_some_and(|n| self.src.is_alias(n)) {
+            return Err(real_name_unknown(from));
+        }
         match entry.kind {
             EntryKind::Symlink => return Err(Error::new(ErrorCode::Unsupported, "links are not copied").at(from)),
             EntryKind::Other => return Err(Error::new(ErrorCode::Unsupported, "not a regular file").at(from)),
@@ -455,10 +472,7 @@ impl<'a> Transfer<'a> {
         if let Some(old) = old {
             // The source can be the replaced file itself, reached another way (a share that
             // is also mounted by the system): deleting it then deleted the new copy.
-            let gone = mode == Mode::Move
-                && removed.is_ok()
-                && self.dst.stat(&to.path).is_err_and(|e| e.code == ErrorCode::NotFound);
-            if gone {
+            if mode == Mode::Move && removed.is_ok() && is_gone(self.dst, &to.path) {
                 self.dst.rename(&old, &to.path).map_err(|mut e| {
                     e.detail = format!("{}; the file is kept as {old}", e.detail);
                     e
@@ -474,7 +488,16 @@ impl<'a> Transfer<'a> {
     /// the old file is back in place.
     fn swap(&self, new: &RelPath, target: &RelPath) -> Result<RelPath> {
         let old = temporary(&target.parent().unwrap_or_default(), "old")?;
-        self.dst.rename(target, &old)?;
+        if let Err(mut e) = self.dst.rename(target, &old) {
+            // The server may have renamed it before the connection was lost.
+            if matches!(e.code, ErrorCode::Unreachable | ErrorCode::AccessDenied)
+                && let Err(again) = self.dst.rename(&old, target)
+                && again.code != ErrorCode::NotFound
+            {
+                e.detail = format!("{}; the previous file may be kept as {old} ({})", e.detail, again.detail);
+            }
+            return Err(e);
+        }
         let Err(mut e) = self.dst.rename(new, target) else { return Ok(old) };
         if let Err(again) = self.dst.rename(&old, target) {
             e.detail = format!("{}; the previous file is kept as {old} ({})", e.detail, again.detail);
@@ -506,6 +529,15 @@ fn is_other_disk(vol: &dyn Volume, e: &Error) -> bool {
         return e.detail.ends_with(&format!("(os error {NOT_SAME_DEVICE})"));
     }
     matches!(e.code, ErrorCode::Io | ErrorCode::Unsupported)
+}
+
+fn is_gone(vol: &dyn Volume, path: &RelPath) -> bool {
+    vol.stat(path).is_err_and(|e| e.code == ErrorCode::NotFound)
+}
+
+fn real_name_unknown(item: &RelPath) -> Error {
+    let detail = "the server shows a short alias, and the real name would be lost: rename it first";
+    Error::new(ErrorCode::InvalidName, detail).at(item)
 }
 
 fn enter(from: &RelPath, entry: &Entry, children: Vec<Entry>, place: Place) -> Step {

@@ -32,6 +32,18 @@ pub trait Volume: Send + Sync {
     fn list_own(&self, dir: &RelPath) -> Result<Vec<Entry>> {
         self.list(dir)
     }
+    /// For an operation that will delete, move or archive something in `dir`, once for each
+    /// `dir` and before any call of `list_own`. Fails with `Unsupported` if `dir` or a folder
+    /// above it is certainly a link followed by the server: what it shows is somewhere else.
+    fn check_own_ancestors(&self, _dir: &RelPath) -> Result<()> {
+        Ok(())
+    }
+    /// Whether a listed name is, or may be, a short alias that the server made up because
+    /// Windows does not accept the real name. It is enough to delete, or to rename inside the
+    /// volume; a copy or an archive would lose the real name.
+    fn is_alias(&self, _name: &str) -> bool {
+        false
+    }
     fn stat(&self, path: &RelPath) -> Result<Entry>;
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>>;
     /// Creates a file. Fails with `AlreadyExists` if the name is taken: replacing is

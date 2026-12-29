@@ -48,7 +48,8 @@ L'installateur Windows n'est pas signé : SmartScreen affiche un avertissement a
 - SMB 1, Kerberos et les liens DFS ne sont pas pris en charge.
 - Compresser un dossier d'un partage fait passer les données par votre ordinateur. L'exécution sur le serveur, par SSH, est prévue.
 - Vidéos, photos et archives existantes se compressent très peu. La fenêtre l'indique avant de commencer.
-- Un serveur Samba qui suit les liens symboliques les cache à ses clients. Arpent reconnaît les dossiers liés avant de supprimer, déplacer ou archiver, et n'y touche pas.
+- Un serveur Samba qui suit les liens symboliques les cache à ses clients. Arpent reconnaît les dossiers liés avant de supprimer, déplacer ou archiver, et n'y touche pas. Si un lien mène à un dossier voisin (`latest` vers `2026-12`), rien n'indique lequel des deux est le lien : Arpent ne touche à aucun des deux, mais si vous ouvrez l'un d'eux et supprimez son contenu, vous supprimez les vrais fichiers. Les fichiers liés ne sont pas reconnaissables.
+- Samba montre les noms que Windows n'accepte pas (`Alien: 2.mkv`) sous un alias court (`ATGFNN~Y.MKV`). Arpent peut renommer ou supprimer ces éléments et les déplacer dans le partage, mais il ne les copie pas et ne les archive pas, car leur vrai nom serait perdu.
 
 ## Licence
 

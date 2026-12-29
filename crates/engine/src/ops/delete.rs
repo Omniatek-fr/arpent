@@ -1,4 +1,4 @@
-use super::{OpReport, absorb, child, distinct, measure};
+use super::{OpReport, absorb, child, distinct, measure, own};
 use crate::{Entry, EntryKind, Error, ErrorCode, RelPath, Result, Skipped, Task, Volume};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,7 @@ pub fn delete(vol: &dyn Volume, paths: &[RelPath], mode: DeleteMode, task: &Task
         return Err(Error::new(ErrorCode::Unsupported, "the root cannot be removed"));
     }
     let mut report = OpReport::default();
+    let paths = own(vol, paths, &mut report.skipped, task)?;
     match mode {
         DeleteMode::Trash => {
             let mut measured = Vec::with_capacity(paths.len());
