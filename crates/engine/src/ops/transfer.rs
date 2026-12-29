@@ -373,7 +373,7 @@ impl<'a> Transfer<'a> {
     fn rename(&mut self, from: &RelPath, entry: &Entry, place: &Place) -> Result<Step> {
         let to = self.destination(from, entry, place)?;
         if to.exists && entry.kind == EntryKind::Dir {
-            let children = self.src.list(from)?;
+            let children = self.src.list_own(from)?;
             self.expect(children.len() as u64, 0);
             return Ok(enter(from, entry, children, Place::new(to.path, to.conflict, Mode::Rename)));
         }
@@ -399,7 +399,7 @@ impl<'a> Transfer<'a> {
         }
         let to = self.destination(from, entry, place)?;
         // Read first: a folder that cannot be read must not appear empty on the other side.
-        let children = self.src.list(from)?;
+        let children = if mode == Mode::Copy { self.src.list(from)? } else { self.src.list_own(from)? };
         if !to.exists {
             self.dst.create_dir(&to.path)?;
         }

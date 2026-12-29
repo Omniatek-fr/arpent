@@ -29,7 +29,7 @@ export const tauriApi: Api = {
   topFiles: (target, count) => invoke('top_files', { target, count }),
   categories: (target) => invoke('categories', { target }),
 
-  checkTransfer: (sources, destination) => invoke('check_transfer', { sources, destination }),
+  checkTransfer: (kind, sources, destination) => invoke('check_transfer', { kind, sources, destination }),
   startTransfer: (kind, sources, destination, conflict) =>
     invoke('start_transfer', { kind, sources, destination, conflict }),
   startDelete: (targets, permanent) => invoke('start_delete', { targets, permanent }),
@@ -47,4 +47,6 @@ export const tauriApi: Api = {
 
   onJob: (callback) => on<Job>('job', callback),
   onServers: (callback) => on<Server[]>('servers', callback),
+  onClosing: (callback) => on<number>('closing', callback),
+  quit: () => invoke('quit'),
 };

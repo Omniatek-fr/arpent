@@ -191,6 +191,27 @@ fn names_and_changes() {
     assert!(!samba.disk("prive/d").exists());
 }
 
+/// Samba shows a link to a folder as a folder: deleting it must not empty its target.
+#[cfg(unix)]
+#[test]
+fn links_followed_by_the_server() {
+    use arpent_engine::{Task, ops};
+    let Some(samba) = Samba::start(14458) else { return };
+    let disk = samba.disk("prive");
+    std::fs::create_dir_all(disk.join("keep/sub")).unwrap();
+    std::fs::write(disk.join("keep/sub/precious.txt"), "x").unwrap();
+    std::fs::create_dir_all(disk.join("old/real")).unwrap();
+    std::fs::write(disk.join("old/real/a.txt"), "a").unwrap();
+    std::os::unix::fs::symlink("../keep/sub", disk.join("old/link")).unwrap();
+    let v = samba.volume();
+    assert_eq!(code(v.list_own(&p("old/link"))), ErrorCode::Unsupported);
+    assert_eq!(v.list_own(&p("old/real")).unwrap().len(), 1);
+    let report = ops::delete(&v, &[p("old")], ops::DeleteMode::Permanent, &Task::new()).unwrap();
+    assert_eq!(report.skipped.len(), 1);
+    assert!(disk.join("keep/sub/precious.txt").exists());
+    assert!(!disk.join("old/real").exists());
+}
+
 #[test]
 fn large_folders_and_threads() {
     let Some(samba) = Samba::start(14454) else { return };

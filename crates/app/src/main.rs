@@ -88,19 +88,24 @@ async fn scan_info(core: Shared<'_>, location: String) -> Result<Option<LocatedS
 }
 #[tauri::command]
 async fn treemap(core: Shared<'_>, target: Target, width: f64, height: f64) -> Result<Vec<Tile>> {
-    away(&core, move |c| Ok(c.treemap(&target, width, height))).await
+    away(&core, move |c| c.treemap(&target, width, height)).await
 }
 #[tauri::command]
 async fn top_files(core: Shared<'_>, target: Target, count: usize) -> Result<Vec<FileHit>> {
-    away(&core, move |c| Ok(c.top_files(&target, count))).await
+    away(&core, move |c| c.top_files(&target, count)).await
 }
 #[tauri::command]
 async fn categories(core: Shared<'_>, target: Target) -> Result<Vec<CategoryStat>> {
-    away(&core, move |c| Ok(c.categories(&target))).await
+    away(&core, move |c| c.categories(&target)).await
 }
 #[tauri::command]
-async fn check_transfer(core: Shared<'_>, sources: Vec<Target>, destination: Target) -> Result<TransferCheck> {
-    away(&core, move |c| c.check_transfer(&sources, &destination)).await
+async fn check_transfer(
+    core: Shared<'_>,
+    kind: TransferKind,
+    sources: Vec<Target>,
+    destination: Target,
+) -> Result<TransferCheck> {
+    away(&core, move |c| c.check_transfer(kind, &sources, &destination)).await
 }
 #[tauri::command]
 async fn start_transfer(

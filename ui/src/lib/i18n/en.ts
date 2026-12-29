@@ -87,6 +87,10 @@ export const en: Dict = {
   forgetTitle: (name) => `Forget ${name}?`,
   forgetBody: 'Arpent removes this server from the list and erases its saved password. The files on the server stay in place.',
   forgetGo: 'Forget the server',
+  quitTitle: 'Close Arpent?',
+  quitBody: (n) => n === 1 ? 'An operation is still running. Closing cancels it: unfinished files are removed, finished ones stay.' : `${n} operations are still running. Closing cancels them: unfinished files are removed, finished ones stay.`,
+  quitStay: 'Keep Arpent open',
+  quitGo: 'Cancel and close',
 
   back: 'Back',
   forward: 'Forward',

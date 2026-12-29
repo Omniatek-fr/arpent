@@ -190,7 +190,28 @@ impl Volume for SmbVolume {
         let wire = wire(dir)?;
         self.look(move |_, tree| {
             let wire = wire.clone();
-            async move { list(&tree, &wire).await }
+            async move { Ok(list(&tree, &wire).await?.entries) }
+        })
+        .map_err(|e| e.at(dir))
+    }
+
+    fn list_own(&self, dir: &RelPath) -> Result<Vec<Entry>> {
+        let Some(parent) = dir.parent() else { return self.list(dir) };
+        let (wire, parent) = (wire(dir)?, wire(&parent)?);
+        self.look(move |_, tree| {
+            let (wire, parent) = (wire.clone(), parent.clone());
+            async move {
+                let listing = list(&tree, &wire).await?;
+                // Samba follows links by itself. What betrays them is `..`: seen from the
+                // target of a link, it is not the folder that holds the link.
+                if let (Some(own), Some(up)) = (listing.id, listing.parent_id)
+                    && id_of(&tree, &wire).await? == own
+                    && id_of(&tree, &parent).await? != up
+                {
+                    return Err(Error::new(ErrorCode::Unsupported, "a link to another folder, followed by the server"));
+                }
+                Ok(listing.entries)
+            }
         })
         .map_err(|e| e.at(dir))
     }
@@ -373,7 +394,21 @@ async fn close(r: &Resource) -> Result<()> {
     }
 }
 
-async fn list(tree: &Tree, path: &str) -> Result<Vec<Entry>> {
+struct Listing {
+    entries: Vec<Entry>,
+    /// Identifiers of the folder and of the one above, when the server tells them.
+    id: Option<u64>,
+    parent_id: Option<u64>,
+}
+
+async fn id_of(tree: &Tree, path: &str) -> Result<u64> {
+    let item = open(tree, path, &existing(read_attributes())).await?;
+    let info = request(opened(&item).query_info::<FileInternalInformation>()).await?;
+    close(&item).await?;
+    Ok(info.index_number)
+}
+
+async fn list(tree: &Tree, path: &str) -> Result<Listing> {
     let access = FileAccessMask::new().with_file_read_data(true).with_synchronize(true);
     let args =
         existing(access).with_options(CreateOptions::new().with_directory_file(true).with_open_reparse_point(true));
@@ -382,12 +417,15 @@ async fn list(tree: &Tree, path: &str) -> Result<Vec<Entry>> {
     };
     let dir = Arc::new(dir);
     let mut entries = Vec::new();
+    let (mut id, mut parent_id) = (None, None);
     {
         let mut found =
             request(Directory::query_with_options::<FileIdBothDirectoryInformation>(&dir, "*", LIST_BUFFER)).await?;
         while let Some(item) = request(async { found.next().await.transpose() }).await? {
             let name = String::from_utf16_lossy(&item.file_name);
             if name == "." || name == ".." {
+                let told = Some(item.file_id).filter(|id| *id != 0 && *id != u64::MAX);
+                *(if name == "." { &mut id } else { &mut parent_id }) = told;
                 continue;
             }
             let addressable = String::from_utf16(&item.file_name).is_ok()
@@ -400,7 +438,7 @@ async fn list(tree: &Tree, path: &str) -> Result<Vec<Entry>> {
         }
     }
     request(dir.close()).await.or_else(|e| if e.detail == DEFERRED { Ok(()) } else { Err(e) })?;
-    Ok(entries)
+    Ok(Listing { entries, id, parent_id })
 }
 
 async fn stat(tree: &Tree, path: &str, name: String) -> Result<Entry> {

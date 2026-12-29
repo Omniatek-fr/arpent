@@ -16,6 +16,7 @@ export type Dialog =
   | { kind: 'login'; server: Server; then?: () => void }
   | { kind: 'addServer' }
   | { kind: 'forget'; server: Server }
+  | { kind: 'quit'; running: number }
   | { kind: 'settings' }
   | { kind: 'delete'; items: Item[]; permanent: boolean }
   | { kind: 'transfer'; operation: 'copy' | 'move'; sources: Item[]; destination: Target; check: TransferCheck; done?: () => void }
@@ -79,6 +80,7 @@ class App {
 
     api.onJob((job) => this.#onJob(job));
     api.onServers((servers) => this.#onServers(servers));
+    api.onClosing((running) => this.open({ kind: 'quit', running }));
     await Promise.all([
       this.attempt(async () => this.#apply(await api.settings())),
       this.attempt(async () => {

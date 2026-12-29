@@ -319,17 +319,21 @@ impl Core {
         Some(LocatedScanInfo { location: location.to_owned(), info })
     }
 
-    pub fn treemap(&self, target: &Target, width: f64, height: f64) -> Vec<Tile> {
+    pub fn treemap(&self, target: &Target, width: f64, height: f64) -> Result<Vec<Tile>> {
         self.with_tree(target, |t| t.treemap(&target.path, width, height))
     }
-    pub fn top_files(&self, target: &Target, count: usize) -> Vec<FileHit> {
+    pub fn top_files(&self, target: &Target, count: usize) -> Result<Vec<FileHit>> {
         self.with_tree(target, |t| t.top_files(&target.path, count.min(1000)))
     }
-    pub fn categories(&self, target: &Target) -> Vec<CategoryStat> {
+    pub fn categories(&self, target: &Target) -> Result<Vec<CategoryStat>> {
         self.with_tree(target, |t| t.by_category(&target.path))
     }
-    fn with_tree<T: Default>(&self, target: &Target, ask: impl FnOnce(&ScanTree) -> T) -> T {
-        self.scan(&target.location).map(|s| ask(&read(&s.tree))).unwrap_or_default()
+    fn with_tree<T>(&self, target: &Target, ask: impl FnOnce(&ScanTree) -> T) -> Result<T> {
+        let absent = || Error::new(ErrorCode::NotFound, "not in the scan").at(&target.path);
+        let scan = self.scan(&target.location).ok_or_else(absent)?;
+        let tree = read(&scan.tree);
+        tree.lookup(&target.path).ok_or_else(absent)?;
+        Ok(ask(&tree))
     }
 
     /// Brings the scan up to date for one folder: what is gone, what is new, and the items
@@ -385,11 +389,11 @@ impl Core {
         Ok((first.location.clone(), targets.iter().map(|t| t.path.clone()).collect()))
     }
 
-    pub fn check_transfer(&self, sources: &[Target], destination: &Target) -> Result<TransferCheck> {
+    pub fn check_transfer(&self, kind: TransferKind, sources: &[Target], destination: &Target) -> Result<TransferCheck> {
         let (location, paths) = Self::one_location(sources)?;
         let (src, dst) = (self.volume(&location)?, self.volume(&destination.location)?);
         let same = location == destination.location;
-        ops::check_transfer(&*src, &paths, &*dst, &destination.path, same, false, &Task::new())
+        ops::check_transfer(&*src, &paths, &*dst, &destination.path, same, kind == TransferKind::Move, &Task::new())
     }
 
     pub fn start_transfer(

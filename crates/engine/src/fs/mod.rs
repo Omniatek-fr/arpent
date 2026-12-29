@@ -24,6 +24,14 @@ pub trait Volume: Send + Sync {
     fn space(&self) -> Result<Space>;
     /// Entries of a folder, without `.` and `..`, in any order.
     fn list(&self, dir: &RelPath) -> Result<Vec<Entry>>;
+    /// Same as `list`, for an operation that will delete, move or archive what it finds.
+    ///
+    /// Some servers follow the links themselves and show them as ordinary folders: emptying
+    /// such a folder would empty its target, somewhere else. If `dir` is one of those, this
+    /// fails with `Unsupported`.
+    fn list_own(&self, dir: &RelPath) -> Result<Vec<Entry>> {
+        self.list(dir)
+    }
     fn stat(&self, path: &RelPath) -> Result<Entry>;
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>>;
     /// Creates a file. Fails with `AlreadyExists` if the name is taken: replacing is

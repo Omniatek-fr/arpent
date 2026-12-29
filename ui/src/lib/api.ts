@@ -127,7 +127,7 @@ export interface Api {
   topFiles(target: Target, count: number): Promise<FileHit[]>;
   categories(target: Target): Promise<CategoryStat[]>;
 
-  checkTransfer(sources: Target[], destination: Target): Promise<TransferCheck>;
+  checkTransfer(kind: 'copy' | 'move', sources: Target[], destination: Target): Promise<TransferCheck>;
   startTransfer(kind: 'copy' | 'move', sources: Target[], destination: Target, conflict: Conflict): Promise<number>;
   /** `permanent: false` needs a location with a trash (local). */
   startDelete(targets: Target[], permanent: boolean): Promise<number>;
@@ -146,4 +146,8 @@ export interface Api {
 
   onJob(callback: (job: Job) => void): () => void;
   onServers(callback: (servers: Server[]) => void): () => void;
+  /** The user closed the window while this many jobs were running: it stays open. */
+  onClosing(callback: (running: number) => void): () => void;
+  /** Cancels the jobs and closes. */
+  quit(): Promise<void>;
 }

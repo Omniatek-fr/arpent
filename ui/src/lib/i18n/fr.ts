@@ -89,6 +89,10 @@ export const fr = {
   forgetTitle: (name: string) => `Oublier ${name}\u202f?`,
   forgetBody: "Arpent retire ce serveur de la liste et efface le mot de passe mémorisé. Les fichiers du serveur restent en place.",
   forgetGo: 'Oublier le serveur',
+  quitTitle: 'Fermer Arpent\u202f?',
+  quitBody: (n: number) => n === 1 ? 'Une opération est en cours. Fermer l’annule\u00a0: le fichier inachevé est supprimé, ce qui est terminé reste.' : `${n} opérations sont en cours. Fermer les annule\u00a0: les fichiers inachevés sont supprimés, ce qui est terminé reste.`,
+  quitStay: 'Garder Arpent ouvert',
+  quitGo: 'Annuler et fermer',
 
   back: 'Précédent',
   forward: 'Suivant',

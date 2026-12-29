@@ -10,6 +10,7 @@
   import Compress from './components/dialogs/Compress.svelte';
   import Delete from './components/dialogs/Delete.svelte';
   import Forget from './components/dialogs/Forget.svelte';
+  import Quit from './components/dialogs/Quit.svelte';
   import Login from './components/dialogs/Login.svelte';
   import SettingsDialog from './components/dialogs/Settings.svelte';
   import SkippedItems from './components/dialogs/SkippedItems.svelte';
@@ -65,6 +66,7 @@
     {#if d.kind === 'login'}<Login server={d.server} then={d.then} />
     {:else if d.kind === 'addServer'}<AddServer />
     {:else if d.kind === 'forget'}<Forget server={d.server} />
+    {:else if d.kind === 'quit'}<Quit running={d.running} />
     {:else if d.kind === 'settings'}<SettingsDialog />
     {:else if d.kind === 'delete'}<Delete items={d.items} permanent={d.permanent} />
     {:else if d.kind === 'transfer'}<Transfer operation={d.operation} sources={d.sources} destination={d.destination} check={d.check} done={d.done} />

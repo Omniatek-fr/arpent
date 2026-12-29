@@ -95,7 +95,7 @@ export async function transfer(operation: 'copy' | 'move', items: Item[], destin
     return done?.();
   }
   const slow = setTimeout(() => (app.busy = i18n.t.checking), 300);
-  const check = await app.attempt(() => api.checkTransfer(sources, destination), describe(items));
+  const check = await app.attempt(() => api.checkTransfer(operation, sources, destination), describe(items));
   clearTimeout(slow);
   app.busy = null;
   if (!check) return;

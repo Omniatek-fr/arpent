@@ -558,7 +558,7 @@ export const demoApi: Api = {
     return [...by.values()].sort((a, b) => b.bytes - a.bytes);
   },
 
-  async checkTransfer(sources, destination) {
+  async checkTransfer(_kind, sources, destination) {
     await wait(250);
     const to = need(destination.location);
     if (to.readOnly) throw fail('readOnly', 'the share is read-only');
@@ -700,4 +700,6 @@ export const demoApi: Api = {
     onServers.add(callback);
     return () => onServers.delete(callback);
   },
+  onClosing: () => () => {},
+  async quit() {},
 };

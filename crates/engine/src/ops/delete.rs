@@ -111,7 +111,7 @@ fn delete_item(
 ) -> Result<bool> {
     task.set_current(path.as_str());
     if entry.kind == EntryKind::Dir {
-        return match vol.list(&path) {
+        return match vol.list_own(&path) {
             Ok(l) => {
                 stack.push(Frame { dir: path, children: l.into_iter(), empty: true });
                 Ok(true)
