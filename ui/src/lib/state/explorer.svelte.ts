@@ -72,7 +72,8 @@ class Explorer {
   async #load(again: boolean) {
     const request = ++this.#request;
     const { location, path } = this;
-    this.loading = !again;
+    // A refresh during the first reading leaves nothing to show either.
+    this.loading = !again || this.loading;
     this.error = null;
     try {
       const entries = await api.list({ location, path });

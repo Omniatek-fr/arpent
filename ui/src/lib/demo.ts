@@ -1,5 +1,7 @@
 // Invented data and simulated jobs, to work on the interface in a browser.
 // Addresses belong to the range reserved for documentation (RFC 5737).
+// ?keyring=off: no system keyring. ?deletion=stop: the first deletion of a source stops
+// half-way.
 import type {
   Api, ApiError, ArchiveReport, Category, CategoryStat, Conflict, Entry, EntryKind, ErrorCode, FileHit, Job, JobKind,
   Location, OpReport, ScanInfo, Server, Settings, Skipped, Space, Target, Tile,
@@ -100,10 +102,14 @@ function buildSystem(): Node {
   ]);
 }
 
+// Two names that are not valid Unicode may look the same.
+const unreadableNames = () => ['1', '2'].map((n): [string, Node] =>
+  [`\0${n}`, { ...file('unreadable-\ufffd-name.dat', Number(n) * 12 * MB), addressable: false }]);
+
 function buildData(): Node {
   const readings = dir('readings', Array.from({ length: 100_000 }, (_, i) =>
     file(`reading-${String(i + 1).padStart(6, '0')}.csv`, 1800 + ((i * 97) % 4000), 1 + (i % 700))));
-  return dir('', [
+  const root = dir('', [
     photos(),
     dir('Projects', [
       dir('weather-station', [
@@ -132,9 +138,11 @@ function buildData(): Node {
     dir('Disk images', [file('laptop-2023.img', 96 * GB, 700), file('router.img', 512 * MB), file('rescue.iso', 1.1 * GB)]),
     dir('Empty folder', []),
     file('r\u00e9sum\u00e9.txt', 3100),
-    { ...file('unreadable-\ufffd-name.dat', 12 * MB), addressable: false },
     { ...file('latest', 0), kind: 'symlink' },
   ]);
+  for (const [key, node] of unreadableNames()) root.children!.set(key, node);
+  measure(root);
+  return root;
 }
 
 function buildMedia(): Node {
@@ -164,6 +172,7 @@ function buildBackups(): Node {
 
 const buildFamily = () =>
   dir('', [photos(), dir('Documents', series(210, (i) => `document-${two(i + 1)}.pdf`, 90_000, 14 * MB))]);
+const buildPrivate = () => dir('', [dir('Letters', series(32, (i) => `letter-${two(i + 1)}.odt`, 20_000, 400_000))]);
 const buildWork = () =>
   dir('', [
     dir('Studio', series(48, (i) => `session-${two(i + 1)}.wav`, 0.3 * GB, 2.4 * GB)),
@@ -178,11 +187,11 @@ const buildAttic = () =>
 // --- Locations ---------------------------------------------------------------------
 
 const place = (id: string, label: string, address: string, extra: Partial<Location>): Location => ({
-  id, label, address, kind: 'smb', fsType: null, space: null, spaceGroup: null, readOnly: false, ...extra,
+  id, label, address, kind: 'smb', fsType: null, space: null, spaceGroup: null, readOnly: false, trash: false, ...extra,
 });
 const locals: Location[] = [
-  place('local:/', 'System', '/', { kind: 'fixed', fsType: 'ext4', space: { total: 256 * GB, free: 82 * GB }, spaceGroup: 'disk-a' }),
-  place('local:/mnt/data', 'Data', '/mnt/data', { kind: 'fixed', fsType: 'ext4', space: { total: 1 * TB, free: 752 * GB }, spaceGroup: 'disk-b' }),
+  place('local:/', 'System', '/', { kind: 'fixed', fsType: 'ext4', space: { total: 256 * GB, free: 82 * GB }, spaceGroup: 'disk-a', trash: true }),
+  place('local:/mnt/data', 'Data', '/mnt/data', { kind: 'fixed', fsType: 'ext4', space: { total: 1 * TB, free: 752 * GB }, spaceGroup: 'disk-b', trash: true }),
 ];
 const share = (host: string, name: string, extra: Partial<Location>) =>
   place(`smb:${host}/${name}`, name, `\\\\${host}\\${name}`, extra);
@@ -193,15 +202,16 @@ const borealShares = [
 ];
 let servers: Server[] = [
   {
-    id: 'atlas', name: 'atlas', address: '192.0.2.10', manual: false, state: 'connected', access: 'guest', username: null, error: null,
+    id: 'atlas', name: 'atlas', address: '192.0.2.10', manual: false, state: 'connected', access: 'guest', username: null, seenAt: null, error: null,
     shares: [
       share('192.0.2.10', 'Media', { space: atlasSpace, spaceGroup: 'atlas-1' }),
       share('192.0.2.10', 'Backups', { space: atlasSpace, spaceGroup: 'atlas-1' }),
+      share('192.0.2.10', 'Private', {}),
     ],
   },
-  { id: 'boreal', name: 'boreal', address: '192.0.2.24', manual: false, state: 'idle', access: 'required', username: null, error: null, shares: [] },
+  { id: 'boreal', name: 'boreal', address: '192.0.2.24', manual: false, state: 'idle', access: 'required', username: null, seenAt: null, error: null, shares: [] },
   {
-    id: 'cumulus', name: 'cumulus', address: '192.0.2.31', manual: true, state: 'offline', access: 'saved', username: 'camille',
+    id: 'cumulus', name: 'cumulus', address: '192.0.2.31', manual: true, state: 'offline', access: 'saved', username: 'camille', seenAt: '192.0.2.77',
     error: fail('unreachable', 'connect to 192.0.2.31:445 timed out after 5 s'),
     shares: [share('192.0.2.31', 'Attic', { space: { total: 4 * TB, free: 2.52 * TB }, spaceGroup: 'cumulus-1' })],
   },
@@ -209,7 +219,7 @@ let servers: Server[] = [
 
 const builders: Record<string, () => Node> = {
   'local:/': buildSystem, 'local:/mnt/data': buildData,
-  'smb:192.0.2.10/Media': buildMedia, 'smb:192.0.2.10/Backups': buildBackups,
+  'smb:192.0.2.10/Media': buildMedia, 'smb:192.0.2.10/Backups': buildBackups, 'smb:192.0.2.10/Private': buildPrivate,
   'smb:192.0.2.24/Family': buildFamily, 'smb:192.0.2.24/Work': buildWork, 'smb:192.0.2.31/Attic': buildAttic,
 };
 const trees = new Map<string, Node>();
@@ -233,6 +243,7 @@ const need = (id: string): Location => {
   if (!l) throw fail('notFound', `unknown location ${id}`);
   const server = servers.find((s) => s.shares.includes(l));
   if (server?.state === 'offline') throw server.error ?? fail('unreachable', 'timed out');
+  if (server?.access === 'guest' && !l.space) throw fail('accessDenied', 'STATUS_ACCESS_DENIED (0xC0000022)');
   return l;
 };
 const find = (location: string, path: string): Node => {
@@ -421,6 +432,7 @@ const unreadableIn = (node: Node, path: string): Skipped[] =>
   [...walk(node, path)].filter(([n]) => n.unreadable)
     .map(([, p]) => ({ path: p, reason: fail('accessDenied', 'Permission denied (os error 13)', p) }));
 
+let interrupt = options.get('deletion') === 'stop';
 let settings: Settings = { language: 'auto', theme: 'auto', showHidden: false, discovery: true };
 try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem('arpent-demo') ?? '{}') };
@@ -439,10 +451,11 @@ export const demoApi: Api = {
   },
   async addServer(address) {
     if (!/^[\w.:-]+$/.test(address)) throw fail('invalidName', `"${address}" is not an address`);
+    await wait(400);
     const known = servers.find((s) => s.address === address || s.name === address);
     if (known) return copyOf(known);
     const added: Server = {
-      id: address, name: address, address, manual: true, state: 'connecting', access: 'unknown', username: null, shares: [], error: null,
+      id: address, name: address, address, manual: true, state: 'connecting', access: 'unknown', username: null, seenAt: null, shares: [], error: null,
     };
     servers = [...servers, added];
     emitServers();
@@ -458,13 +471,16 @@ export const demoApi: Api = {
     const server = servers.find((s) => s.id === id);
     if (!server) throw fail('notFound', `unknown server ${id}`);
     if (server.state === 'connected' && !credentials) return copyOf(server);
-    if (server.state === 'offline') throw server.error ?? fail('unreachable', 'timed out');
+    const moved = server.state === 'offline' && server.seenAt;
+    if (moved && !credentials) throw fail('authRequired', `${server.name} is now at ${moved}`);
+    if (server.state === 'offline' && (!moved || credentials?.address !== moved)) throw server.error ?? fail('unreachable', 'timed out');
     if (!credentials) throw fail('authRequired', 'STATUS_ACCESS_DENIED for the guest account');
     if (credentials.username !== 'demo' || credentials.password !== 'demo') throw fail('badCredentials', 'STATUS_LOGON_FAILURE (0xC000006D)');
     const lost = credentials.remember && options.get('keyring') === 'off';
     const next: Server = {
-      ...server, state: 'connected', access: credentials.remember && !lost ? 'saved' : 'session', username: credentials.username,
-      shares: id === 'boreal' ? copyOf(borealShares) : server.shares,
+      ...server, address: moved || server.address, seenAt: null, state: 'connected', access: credentials.remember && !lost ? 'saved' : 'session', username: credentials.username,
+      shares: id === 'boreal' ? copyOf(borealShares)
+        : server.shares.map((s) => (s.space ? s : { ...s, space: atlasSpace, spaceGroup: 'atlas-1' })),
       error: lost ? fail('keyringUnavailable', 'org.freedesktop.secrets was not provided by any .service files') : null,
     };
     servers = servers.map((s) => (s.id === id ? next : s));
@@ -520,7 +536,7 @@ export const demoApi: Api = {
       bytes: root.total, files: root.files, seconds: 3.5, open: true, names,
       finish: (job) => {
         scannedAt.set(id, Date.now());
-        job.report = { files: root.files, bytes: root.total, skipped: [] };
+        job.report = { files: root.files, bytes: root.total, skipped: [], unmeasured: false };
       },
     });
   },
@@ -558,7 +574,7 @@ export const demoApi: Api = {
     return [...by.values()].sort((a, b) => b.bytes - a.bytes);
   },
 
-  async checkTransfer(_kind, sources, destination) {
+  async checkTransfer(kind, sources, destination) {
     await wait(250);
     const to = need(destination.location);
     if (to.readOnly) throw fail('readOnly', 'the share is read-only');
@@ -566,7 +582,8 @@ export const demoApi: Api = {
       throw fail('intoItself', 'the destination lies under the source', destination.path);
     const there = find(destination.location, destination.path).children;
     const free = to.space?.free ?? 0;
-    const total = sum(sources);
+    const total = kind === 'move' && sources.every((s) => s.location === destination.location)
+      ? { files: sources.length, bytes: 0 } : sum(sources);
     return { ...total, conflicts: sources.map((s) => nameOf(s.path)).filter((n) => there?.has(n)), free, fits: total.bytes <= free };
   },
   async startTransfer(kind, sources, destination, conflict: Conflict) {
@@ -577,7 +594,7 @@ export const demoApi: Api = {
       ...total, seconds: inside ? 0.3 : secondsFor(total.bytes), names: sources.map((s) => s.path),
       finish: (job) => {
         const there = find(destination.location, destination.path).children!;
-        const report: OpReport = { files: 0, bytes: 0, skipped: [] };
+        const report: OpReport = { files: 0, bytes: 0, skipped: [], unmeasured: false };
         for (const s of sources) {
           const node = find(s.location, s.path);
           let name = node.name;
@@ -588,6 +605,7 @@ export const demoApi: Api = {
             }
             if (conflict === 'keepBoth') name = freeName(there, name);
           }
+          if (inside && node.children) report.unmeasured = true;
           if (kind === 'move') remove(s);
           there.set(name, cloneNode(node, name));
           report.files += node.files;
@@ -612,7 +630,7 @@ export const demoApi: Api = {
           const node = remove(t);
           if (permanent) spend(t.location, -node.total);
         }
-        job.report = { ...total, skipped: [] };
+        job.report = { ...total, skipped: [], unmeasured: false };
       },
     });
   },
@@ -631,6 +649,7 @@ export const demoApi: Api = {
   },
   async startArchive(target, fileName, format) {
     writable(target.location);
+    const location = need(target.location);
     checkName(fileName);
     const parent = parentOf(target.path);
     if (find(target.location, parent).children?.has(fileName)) throw fail('alreadyExists', 'File exists (os error 17)', fileName);
@@ -649,7 +668,7 @@ export const demoApi: Api = {
         const report: ArchiveReport = {
           source: target, archive: { location: target.location, path: join(parent, fileName) },
           files: node.files - skipped.length, sourceBytes: node.total, archiveBytes, skipped,
-          canDeleteSource: skipped.length === 0, sourceToTrash: target.location.startsWith('local:'),
+          canDeleteSource: skipped.length === 0, sourceToTrash: location.trash,
         };
         job.archive = report;
       },
@@ -662,9 +681,13 @@ export const demoApi: Api = {
     return run('deleteSource', node.name, report.source.location, {
       bytes: node.total, files: node.files, seconds: 0.9,
       finish: (job) => {
+        if (interrupt) {
+          interrupt = false;
+          throw fail('partlyDeleted', 'STATUS_CONNECTION_RESET after 41 files');
+        }
         remove(report.source);
         if (!report.sourceToTrash) spend(report.source.location, -node.total);
-        job.report = { files: node.files, bytes: node.total, skipped: [] };
+        job.report = { files: node.files, bytes: node.total, skipped: [], unmeasured: false };
       },
     });
   },

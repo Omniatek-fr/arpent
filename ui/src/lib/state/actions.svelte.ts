@@ -1,7 +1,7 @@
 import type { Target } from '../api';
 import { api } from '../backend';
 import { i18n } from '../i18n/index.svelte';
-import { hasTrash, isWithin, parentOf, sameTarget, shown } from '../paths';
+import { isWithin, parentOf, sameTarget, shown } from '../paths';
 import { app, type Item } from './app.svelte';
 import { explorer } from './explorer.svelte';
 
@@ -112,8 +112,7 @@ export async function transfer(operation: 'copy' | 'move', items: Item[], destin
 
 export function askDelete(permanent = false) {
   if (!allowed.remove) return;
-  const trash = hasTrash(app.location(explorer.location));
-  app.open({ kind: 'delete', items: explorer.items, permanent: permanent || !trash });
+  app.open({ kind: 'delete', items: explorer.items, permanent: permanent || !app.location(explorer.location)?.trash });
 }
 export function askCompress() {
   const item = explorer.items[0];

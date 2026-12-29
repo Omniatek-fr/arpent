@@ -62,7 +62,13 @@
         </span>
       </div>
     {:else}
-      <div class="unknown">{t.spaceUnknown}</div>
+      {const server = $derived(app.serverOf(l.id))}
+      <div class="unknown">
+        {#if server?.state === 'connected' && server.access === 'guest'}
+          {t.signInNeeded}
+          <button class="btn small" aria-label="{t.signIn}: {shown(l.label)}" onclick={() => app.open({ kind: 'login', server })}>{t.signIn}</button>
+        {:else}{t.spaceUnknown}{/if}
+      </div>
     {/if}
     <div class="scan">
       {#if scanning}{t.scanning}{:else if scan}{t.scannedAgo(i18n.age(scan.finishedAt))}{:else}{t.neverScanned}{/if}
@@ -173,7 +179,7 @@
   .scan { white-space: nowrap; min-width: 0; }
   .bar { padding-bottom: 6px; }
   .figures { display: grid; white-space: nowrap; }
-  .unknown { grid-column: span 2; color: var(--ink-2); }
+  .unknown { display: flex; align-items: center; gap: 10px; grid-column: span 2; color: var(--ink-2); }
   .full { display: inline-flex; align-items: center; gap: 4px; color: var(--full-ink); font-weight: 600; }
   .off .open, .off .figures { color: var(--ink-2); }
   .spin { display: inline-flex; }

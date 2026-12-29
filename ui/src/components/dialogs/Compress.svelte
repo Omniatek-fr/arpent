@@ -11,6 +11,8 @@
 
   let { item }: { item: Item } = $props();
   const t = $derived(i18n.t);
+  // The answer may come after this dialog was closed, and another one opened.
+  const mine = app.dialog;
   const EXTENSION: Record<ArchiveFormat, string> = { zip: '.zip', sevenZ: '.7z' };
   const bare = (name: string) => name.trim().replace(/\.(zip|7z)$/i, '');
 
@@ -49,7 +51,7 @@
     error = null;
     try {
       await api.startArchive(item.target, bare(name) + EXTENSION[format], format);
-      app.close();
+      if (app.dialog === mine) app.close();
     } catch (e) {
       error = toApiError(e);
       working = false;

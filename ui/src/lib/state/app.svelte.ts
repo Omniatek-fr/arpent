@@ -1,6 +1,7 @@
 import type { ApiError, Job, Location, ScanInfo, Server, Settings, Skipped, Target, TransferCheck } from '../api';
 import { api, toApiError } from '../backend';
 import { i18n } from '../i18n/index.svelte';
+import { shown } from '../paths';
 
 /** Something the user can act on: a row of the table, a tile of the map, a large file. */
 export interface Item {
@@ -194,6 +195,7 @@ class App {
     if (job.kind === 'archive' && job.state === 'done' && job.archive) this.#questions = [...this.#questions, { kind: 'source', job }];
     if (job.kind === 'open') {
       if (job.error && job.error.code !== 'cancelled') this.fail(job.error, job.title);
+      else if (job.state === 'done') this.inform(i18n.t.openedCopy(shown(job.title)), true);
       return;
     }
     if (job.kind === 'scan') void this.readScan(job.location);
@@ -238,7 +240,11 @@ class App {
   async dismissJob(id: number) {
     await this.attempt(async () => {
       await api.dismissJob(id);
+      const state = this.jobs.find((j) => j.id === id)?.state;
       this.jobs = this.jobs.filter((j) => j.id !== id);
+      // Without its failed deletion, an archive can offer it again.
+      if (state === 'failed' || state === 'cancelled')
+        this.sourceJobs = Object.fromEntries(Object.entries(this.sourceJobs).filter(([, job]) => job !== id));
     });
   }
   async startScan(location: string) {
@@ -260,10 +266,11 @@ class App {
     const text = (about ? about + i18n.t.colon : '') + i18n.t.errors[error.code];
     this.#notify({ id: this.#nextNotice++, text, error });
   }
-  inform(text: string) {
+  /** `stays`: until it is closed or another folder is opened. */
+  inform(text: string, stays = false) {
     const id = this.#nextNotice++;
     this.#notify({ id, text, error: null });
-    setTimeout(() => this.dropNotice(id), 9000);
+    if (!stays) setTimeout(() => this.dropNotice(id), 9000);
   }
   #notify(notice: Notice) {
     this.notices = [...this.notices.filter((n) => n.text !== notice.text), notice].slice(-3);

@@ -173,7 +173,8 @@
     </div>
   {/if}
   <div class="rows" role="presentation" style:height="{explorer.rows.length * ROW}px">
-    {#each window_ as { entry: e, index } (e.name)}
+    <!-- Two names that the system cannot refer to may look the same. -->
+    {#each window_ as { entry: e, index } (e.addressable ? e.name : `\0${index}`)}
       {const size = $derived(weight(e))}
       {const part = $derived(size !== null && explorer.weight ? size / explorer.weight : null)}
       {const path = $derived(join(explorer.path, e.name))}

@@ -12,6 +12,8 @@
     operation: 'copy' | 'move'; sources: Item[]; destination: Target; check: TransferCheck; done?: () => void;
   } = $props();
   const t = $derived(i18n.t);
+  // A rename: the engine does not measure the folders.
+  const inside = $derived(operation === 'move' && sources.every((s) => s.target.location === destination.location));
   let conflict = $state<Conflict>('keepBoth');
   const choices = $derived([
     { value: 'keepBoth', label: t.keepBoth, hint: t.keepBothHint },
@@ -30,11 +32,11 @@
 </script>
 
 <Dialog title={(operation === 'copy' ? t.transferCopy : t.transferMove)(describe(sources), placeName(destination))} onsubmit={submit} width={500}>
-  <p class="muted">{t.transferSize(i18n.number(check.files), check.files === 1, i18n.bytes(check.bytes))}</p>
+  <p class="muted">{inside ? t.itemCount(i18n.number(sources.length), sources.length === 1) : t.transferSize(i18n.number(check.files), check.files === 1, i18n.bytes(check.bytes))}</p>
   {#if !check.fits}
     <div class="warn">
       <Icon name="warning" />
-      <p><strong>{t.noFit(i18n.bytes(check.bytes), i18n.bytes(check.free))}</strong><br />{t.noFitHint}</p>
+      <p><strong>{t.noFit(i18n.bytes(check.bytes), i18n.bytes(check.free))}</strong><br />{operation === 'move' ? t.noFitHintMove : t.noFitHint}</p>
     </div>
   {/if}
   {#if check.conflicts.length}

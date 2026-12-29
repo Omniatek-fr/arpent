@@ -48,9 +48,15 @@
   function outcome(j: Job): string {
     if (j.state === 'cancelled') return t.cancelled;
     if (j.archive) return t.doneArchive(i18n.bytes(j.archive.sourceBytes), i18n.bytes(j.archive.archiveBytes));
-    if (!j.report) return t.done;
+    if (!j.report || j.report.unmeasured) return t.done;
     const files = i18n.number(j.report.files);
     return j.kind === 'scan' ? t.doneScan(files, i18n.bytes(j.report.bytes)) : t.doneOp(files, j.report.files === 1, i18n.bytes(j.report.bytes));
+  }
+  /** Some errors mean something else for a whole archive than for one file. */
+  function reason(j: Job): string | undefined {
+    if (j.kind === 'archive' && j.error?.code === 'verificationFailed') return t.archiveDiffers;
+    if (j.kind !== 'deleteSource') return undefined;
+    return j.error?.code === 'sourceChanged' ? t.sourceDiffers : j.error?.code === 'verificationFailed' ? t.archiveAltered : undefined;
   }
   const skipped = (j: Job) => j.archive?.skipped ?? j.report?.skipped ?? [];
 </script>
@@ -72,7 +78,7 @@
               </div>
               <div class="line muted"><span>{pace(j)}</span><span class="cut name current">{shown(nameOf(j.progress.current))}</span></div>
             {:else if j.state === 'failed' && j.error}
-              <div class="failed"><Icon name="warning" size={14} /><ErrorText error={j.error} /></div>
+              <div class="failed"><Icon name="warning" size={14} /><ErrorText error={j.error} text={reason(j)} /></div>
             {:else}
               <div class="line">
                 <Icon name={j.state === 'done' ? 'check' : 'close'} size={14} />
