@@ -35,7 +35,6 @@ case "$action" in
   load printers = no
   printcap name = /dev/null
   server min protocol = SMB2
-  rpc start on demand helpers = yes
 [prive]
   path = $dir/prive
   read only = no
@@ -54,7 +53,7 @@ case "$action" in
 CONF
     echo "$user = essai" > "$dir/users.map"
     printf 'essai-mdp\nessai-mdp\n' | pdbedit -s "$conf" -a -t -u "$user" >/dev/null
-    smbd -s "$conf" -D
+    smbd -s "$conf" -l "$dir/etat" -D
     for _ in $(seq 50); do (echo > "/dev/tcp/127.0.0.1/$port") 2>/dev/null && exit 0; sleep 0.1; done
     echo "smbd did not start, see $dir/etat/log" >&2; exit 1 ;;
   stop)

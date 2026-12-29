@@ -13,6 +13,11 @@ serde_json.workspace = true
 thiserror.workspace = true
 log.workspace = true
 trash = "5"
+tokio.workspace = true
+smb.workspace = true
+sspi.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
