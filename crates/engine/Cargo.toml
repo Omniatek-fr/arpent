@@ -14,11 +14,23 @@ thiserror.workspace = true
 log.workspace = true
 flate2 = "1"
 trash = "5"
+if-addrs = "0.15"
+mdns-sd = { version = "0.23", default-features = false, features = ["logging"] }
+quick-xml = "0.43"
+socket2 = "0.6"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6", features = ["crypto-rust"] }
+zbus = { version = "6", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
+keyring-core = "1"
+windows-native-keyring-store = { version = "1", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_Diagnostics_Debug"] }
 
 [dev-dependencies]
