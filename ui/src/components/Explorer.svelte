@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { i18n } from '../lib/i18n/index.svelte';
-  import { hasTrash, parentOf, shown } from '../lib/paths';
+  import { parentOf, shown } from '../lib/paths';
   import {
     allowed, askCompress, askDelete, here, newFolder, openItem, paste, toClipboard,
   } from '../lib/state/actions.svelte';
@@ -70,7 +70,7 @@
       entries.push({ label: t.open, icon: item.kind === 'dir' ? 'folder' : 'external', keys: '↵', disabled: !allowed.open, run: () => openItem(item) });
       if (explorer.picked) entries.push({ label: t.showInFolder, icon: 'folder', run: () => explorer.show(item.target.location, item.target.path) });
     }
-    if (hasTrash(place) && explorer.items.length < 2) {
+    if (place && place.kind !== 'smb' && explorer.items.length < 2) {
       const target = item?.target ?? here();
       entries.push({ label: t.showInSystem, icon: 'external', disabled: item && !item.addressable, run: () => app.attempt(() => api.revealInSystem(target)) });
     }
@@ -168,7 +168,7 @@
       {#if explorer.error}
         <div class="message">
           <ErrorText error={explorer.error} />
-          {#if explorer.error.code === 'authRequired' && server}
+          {#if server && (explorer.error.code === 'authRequired' || (explorer.error.code === 'accessDenied' && server.access === 'guest'))}
             <button class="btn primary" onclick={() => app.open({ kind: 'login', server, then: () => explorer.refresh() })}>{t.signIn}</button>
           {:else}
             <button class="btn" onclick={() => (server && server.state !== 'connected' ? app.connect(server, () => explorer.refresh()) : explorer.refresh())}>{t.retry}</button>

@@ -18,7 +18,7 @@ try {
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
   page.on('request', (r) => r.url().startsWith(url) || r.url().startsWith('data:') || problems.push(`outside request: ${r.url()}`));
-  await page.goto(url);
+  await page.goto(`${url}?deletion=stop`);
 
   const place = (name) => page.locator('nav').getByRole('button', { name: new RegExp(`^${name}`) });
   const row = (name) => page.getByRole('row', { name: new RegExp(`^${name}`) });
@@ -35,7 +35,28 @@ try {
   await place('Family').waitFor();
   assert.equal(await dialog.count(), 0);
 
+  // The late answer of a closed dialog leaves the next one open.
+  await page.getByRole('button', { name: 'Add a server' }).first().click();
+  await dialog.getByLabel('Name or address').fill('late');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+,');
+  await place('late').waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await dialog.getByRole('heading', { name: 'Settings' }).count(), 1);
+  await page.keyboard.press('Escape');
+
+  // A server that answers at another address: the dialog says where the password goes.
+  await page.getByRole('button', { name: 'Try again' }).first().click();
+  await dialog.getByText('cumulus was at 192.0.2.31 and now answers at 192.0.2.77.').waitFor();
+  await dialog.getByLabel('User name').fill('demo');
+  await dialog.locator('#password').fill('demo');
+  await page.keyboard.press('Enter');
+  await page.getByRole('main').getByText('192.0.2.77', { exact: true }).waitFor();
+
   await place('Data').click();
+  // Two names without a valid text look the same: both are listed, with the others.
+  await row('unreadable-').nth(1).waitFor();
   await row('Projects').dblclick();
   const archive = async (name) => {
     await row(name).click();
@@ -55,7 +76,12 @@ try {
   // "Yes": only the archive stays.
   await archive('house plans');
   await dialog.getByRole('button', { name: 'Yes, delete the source' }).click();
-  await page.getByText('Source folder deletion').waitFor();
+  await page.getByText('A part of the source folder was deleted.').waitFor();
+  // The offer stays once the failure is removed from the list.
+  await page.getByRole('button', { name: 'Remove from the list: house plans' }).first().click();
+  await page.getByText('Source folder deletion').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Delete the source…' }).first().click();
+  await dialog.getByRole('button', { name: 'Yes, delete the source' }).click();
   await page.waitForFunction(() => ![...document.querySelectorAll('.row .cut.name')].some((n) => n.textContent === 'house plans'));
   await row('house plans\\.zip').waitFor();
 

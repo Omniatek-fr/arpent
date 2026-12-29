@@ -51,7 +51,7 @@
 {:else if files && !files.length}<p class="muted empty">{t.scanEmpty}</p>
 {:else if files}
   <div class="files" role="listbox" tabindex="0" aria-label={t.topFiles} aria-activedescendant={at >= 0 ? `top-${at}` : undefined} bind:this={list} {onkeydown}>
-    {#each files as f, i (f.path)}
+    {#each files as f, i (f.path.includes('\ufffd') ? `\0${i}` : f.path)}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div
         id="top-{i}" class="hit" role="option" tabindex="-1" aria-selected={i === at} title={shown(f.path)}

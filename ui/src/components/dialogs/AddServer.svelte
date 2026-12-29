@@ -7,6 +7,8 @@
   import ErrorText from '../ErrorText.svelte';
 
   const t = $derived(i18n.t);
+  // The answer may come after this dialog was closed, and another one opened.
+  const mine = app.dialog;
   let address = $state('');
   let working = $state(false);
   let error = $state.raw<ApiError | null>(null);
@@ -19,9 +21,10 @@
     error = null;
     try {
       const server = await api.addServer(host);
+      void app.refreshSpaces();
+      if (app.dialog !== mine) return;
       app.close();
       if (server.state === 'idle' && server.access === 'required') app.open({ kind: 'login', server });
-      void app.refreshSpaces();
     } catch (e) {
       error = toApiError(e);
     } finally {

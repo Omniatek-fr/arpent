@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { ApiError, Server } from '../../lib/api';
   import { api, toApiError } from '../../lib/backend';
   import { i18n } from '../../lib/i18n/index.svelte';
@@ -10,6 +11,10 @@
 
   let { server, then }: { server: Server; then?: () => void } = $props();
   const t = $derived(i18n.t);
+  // The server given is how it was before the attempt that opened this dialog.
+  const live = $derived(app.servers.find((s) => s.id === server.id) ?? server);
+  // The answer may come after this dialog was closed, and another one opened.
+  const mine = app.dialog;
   // svelte-ignore state_referenced_locally
   let username = $state(server.username ?? '');
   let password = $state('');
@@ -17,14 +22,21 @@
   let visible = $state(false);
   let working = $state(false);
   let error = $state.raw<ApiError | null>(null);
-  let passwordField: HTMLInputElement;
+  let passwordField = $state<HTMLInputElement>();
+
+  // A password typed before the new address was shown does not go there.
+  let shownAt = untrack(() => live.seenAt);
+  $effect(() => {
+    if (live.seenAt && live.seenAt !== shownAt) password = '';
+    shownAt = live.seenAt;
+  });
 
   async function submit() {
     if (working || !username) return;
     working = true;
     error = null;
     try {
-      const answer = await api.connectServer(server.id, { username, password, remember });
+      const answer = await api.connectServer(server.id, { username, password, remember, address: live.seenAt });
       finish(answer.error?.code === 'keyringUnavailable');
     } catch (e) {
       const failure = toApiError(e);
@@ -32,7 +44,7 @@
       if (failure.code === 'keyringUnavailable') finish(true);
       else {
         error = failure;
-        passwordField.select();
+        passwordField?.select();
       }
     } finally {
       working = false;
@@ -41,15 +53,21 @@
   function finish(notSaved: boolean) {
     const next = then;
     password = '';
-    app.close();
+    const open = app.dialog === mine;
+    if (open) app.close();
     if (notSaved) app.inform(t.errors.keyringUnavailable);
     void app.refreshSpaces();
-    next?.();
+    if (open) next?.();
   }
 </script>
 
 <Dialog title={t.loginTitle(shown(server.name))} onsubmit={submit} width={400}>
-  <p class="muted">{shown(server.address)}</p>
+  {#if live.seenAt}
+    <div class="moved" role="alert">
+      <Icon name="warning" />
+      <p><strong>{t.serverMoved(shown(live.name), shown(live.address), shown(live.seenAt))}</strong><br />{t.serverMovedHint(shown(live.seenAt))}</p>
+    </div>
+  {:else}<p class="muted">{shown(live.address)}</p>{/if}
   {#if error}<div class="refused" role="alert"><Icon name="warning" /><ErrorText {error} /></div>{/if}
   <label class="row">
     <span>{t.user}</span>
@@ -85,6 +103,9 @@
   .check { display: flex; gap: 8px; align-items: flex-start; }
   .check input { margin: 2px 0 0; accent-color: var(--accent); }
   small { display: block; font-size: 12px; color: var(--ink-2); }
+  .moved { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--full); }
+  .moved :global(svg) { margin-top: 1px; color: var(--full-ink); }
+  .moved strong { overflow-wrap: anywhere; }
   .refused { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--danger); background: var(--danger-wash); }
   .refused :global(svg) { margin-top: 1px; color: var(--danger); }
 </style>
