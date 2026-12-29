@@ -24,10 +24,21 @@ pub fn local_locations() -> Vec<Location> {
 
 /// Opens a location returned by [`local_locations`], and nothing else.
 pub fn open_local(id: &str) -> Result<LocalVolume> {
-    id.strip_prefix(ID_PREFIX)
-        .filter(|address| sys::mounts().iter().any(|m| m.address == *address))
-        .map(LocalVolume::new)
+    sys::mounts()
+        .into_iter()
+        .find(|m| m.id == id)
+        .map(|m| LocalVolume::new(m.address).with_trash(m.trash))
         .ok_or_else(|| Error::new(ErrorCode::NotFound, "this disk is not connected").at(id))
+}
+
+/// A network mount can have a hidden trash folder that nobody empties, or none at all, and
+/// Windows has no Recycle Bin on a USB stick.
+fn has_trash(kind: LocationKind) -> bool {
+    match kind {
+        LocationKind::Fixed => true,
+        LocationKind::Removable => !cfg!(windows),
+        LocationKind::NetworkMount | LocationKind::Smb => false,
+    }
 }
 
 fn location(kind: LocationKind, address: String, label: Option<String>) -> Location {
@@ -40,7 +51,7 @@ fn location(kind: LocationKind, address: String, label: Option<String>) -> Locat
         space: None,
         space_group: None,
         read_only: false,
-        trash: false,
+        trash: has_trash(kind),
     }
 }
 
@@ -106,6 +117,13 @@ fn space(address: &str) -> Option<Space> {
     LocalVolume::new(Path::new(address)).space().ok()
 }
 
+/// Every folder where a file system is mounted.
+#[cfg(unix)]
+pub(crate) fn mount_points() -> Vec<String> {
+    let text = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+    sys::parse(&text).into_iter().map(|m| m.mount_point).collect()
+}
+
 #[cfg(unix)]
 mod sys {
     use super::*;
@@ -153,7 +171,6 @@ mod sys {
                     fs_type: Some(m.fs_type),
                     space_group: Some(space_group),
                     read_only: m.read_only,
-                    trash: false,
                     ..location(kind, m.mount_point, label.filter(|_| !network))
                 }
             })
@@ -423,7 +440,8 @@ garbage
     #[test]
     fn opens_only_what_is_listed() {
         for l in local_locations() {
-            assert!(open_local(&l.id).is_ok(), "{}", l.id);
+            assert_eq!(open_local(&l.id).unwrap().has_trash(), l.trash, "{}", l.id);
+            assert_eq!(l.trash, l.kind != LocationKind::NetworkMount, "{}", l.id);
         }
         assert!(open_local("local:/proc").is_err());
         assert!(open_local("/").is_err());

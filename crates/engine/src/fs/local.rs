@@ -8,20 +8,78 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(unix)]
+mod trash_folder;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as sys;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as sys;
+
 pub struct LocalVolume {
     root: PathBuf,
+    trash: bool,
 }
 
 impl LocalVolume {
+    /// The root can itself be a link: it is what the user picked.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self { root: root.into(), trash: true }
     }
 
-    fn full(&self, path: &RelPath) -> PathBuf {
-        let mut p = self.root.clone();
-        p.extend(path.components());
-        p
+    pub fn with_trash(self, trash: bool) -> Self {
+        Self { trash, ..self }
     }
+
+    /// The path as the system shows it. It follows the links met on the way.
+    fn full(&self, path: &RelPath) -> Result<PathBuf> {
+        let mut p = self.root.clone();
+        for name in path.components() {
+            if cfg!(windows) && altered_by_win32(name) {
+                return Err(Error::new(ErrorCode::InvalidName, format!("{name:?} cannot be reached")).at(path));
+            }
+            p.push(name);
+        }
+        Ok(p)
+    }
+
+    /// Where to act on an item, once sure that no folder between the root and it is a link.
+    /// The item itself can be one. Someone else can replace a folder by a link after it was
+    /// listed: following it would read or delete files somewhere else.
+    fn place(&self, path: &RelPath) -> Result<sys::Place> {
+        let full = self.full(path)?;
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(sys::Place::from(full));
+        };
+        sys::Place::of_folder(&self.root, &folder).map(|p| p.join(name)).map_err(|e| Error::from(e).at(path))
+    }
+
+    fn read(&self, dir: &RelPath, path: &Path) -> Result<Vec<Entry>> {
+        let at = |e: io::Error| Error::from(e).at(dir);
+        let mut out = Vec::new();
+        for item in fs::read_dir(path).map_err(at)? {
+            let item = item.map_err(at)?;
+            let os_name = item.file_name();
+            // Deleted since the listing started: not an error.
+            let meta = match item.metadata() {
+                Ok(m) => m,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(Error::from(e).at(self.root.join(dir.as_str()).join(os_name).display())),
+            };
+            let addressable = os_name.to_str().is_some_and(|n| !(cfg!(windows) && altered_by_win32(n)));
+            out.push(entry(os_name.to_string_lossy().into_owned(), addressable, &meta, || item.path()));
+        }
+        Ok(out)
+    }
+}
+
+/// Whether Win32 takes this name for another one. It removes a final dot or space, and reads
+/// the other characters as a path. Such names come from other systems (Linux, WSL, macOS).
+fn altered_by_win32(name: &str) -> bool {
+    name.contains(['\\', '/', ':']) || name.ends_with(['.', ' '])
 }
 
 impl Volume for LocalVolume {
@@ -30,73 +88,68 @@ impl Volume for LocalVolume {
     }
 
     fn list(&self, dir: &RelPath) -> Result<Vec<Entry>> {
-        let at = |e: io::Error| Error::from(e).at(dir);
-        let mut out = Vec::new();
-        for item in fs::read_dir(self.full(dir)).map_err(at)? {
-            let item = item.map_err(at)?;
-            // Deleted since the listing started: not an error.
-            let meta = match item.metadata() {
-                Ok(m) => m,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(Error::from(e).at(item.path().display())),
-            };
-            let os_name = item.file_name();
-            out.push(entry(os_name.to_string_lossy().into_owned(), os_name.to_str().is_some(), &meta));
-        }
-        Ok(out)
+        self.read(dir, &self.full(dir)?)
+    }
+
+    fn list_own(&self, dir: &RelPath) -> Result<Vec<Entry>> {
+        self.full(dir)?;
+        let place = sys::Place::of_folder(&self.root, dir).map_err(|e| Error::from(e).at(dir))?;
+        self.read(dir, &place)
     }
 
     fn stat(&self, path: &RelPath) -> Result<Entry> {
-        let meta = fs::symlink_metadata(self.full(path)).map_err(|e| Error::from(e).at(path))?;
-        Ok(entry(path.file_name().unwrap_or_default().to_owned(), true, &meta))
+        let full = self.full(path)?;
+        let meta = fs::symlink_metadata(&full).map_err(|e| Error::from(e).at(path))?;
+        Ok(entry(path.file_name().unwrap_or_default().to_owned(), true, &meta, || full))
     }
 
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>> {
-        let full = self.full(file);
+        let place = self.place(file)?;
         let at = |e: io::Error| Error::from(e).at(file);
         // Opening a FIFO would block for ever.
-        if !fs::symlink_metadata(&full).map_err(at)?.is_file() {
+        if !fs::symlink_metadata(&*place).map_err(at)?.is_file() {
             return Err(Error::new(ErrorCode::Unsupported, "not a regular file").at(file));
         }
-        Ok(Box::new(File::open(full).map_err(at)?))
+        Ok(Box::new(sys::open_no_follow(&place).map_err(at)?))
     }
 
     fn create_new(&self, file: &RelPath) -> Result<Box<dyn WriteStream>> {
         let f = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(self.full(file))
+            .open(&*self.place(file)?)
             .map_err(|e| Error::from(e).at(file))?;
         Ok(Box::new(LocalWriter(BufWriter::with_capacity(1 << 20, f))))
     }
 
     fn create_dir(&self, dir: &RelPath) -> Result<()> {
-        fs::create_dir(self.full(dir)).map_err(|e| Error::from(e).at(dir))
+        fs::create_dir(&*self.place(dir)?).map_err(|e| Error::from(e).at(dir))
     }
 
     fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()> {
-        sys::rename_no_replace(&self.full(from), &self.full(to)).map_err(|e| Error::from(e).at(to))
+        let same_but_case = from.as_str().to_lowercase() == to.as_str().to_lowercase();
+        sys::rename_no_replace(&self.place(from)?, &self.place(to)?, same_but_case).map_err(|e| Error::from(e).at(to))
     }
 
     fn remove_file(&self, file: &RelPath) -> Result<()> {
-        let full = self.full(file);
+        let place = self.place(file)?;
         let at = |e: io::Error| Error::from(e).at(file);
         // On Windows a link to a folder is removed like a folder.
         #[cfg(windows)]
-        if let Ok(m) = fs::symlink_metadata(&full) {
+        if let Ok(m) = fs::symlink_metadata(&*place) {
             use std::os::windows::fs::FileTypeExt;
             if m.file_type().is_symlink_dir() {
-                return fs::remove_dir(&full).map_err(at);
+                return fs::remove_dir(&*place).map_err(at);
             }
         }
-        fs::remove_file(full).map_err(at)
+        fs::remove_file(&*place).map_err(at)
     }
 
     fn remove_dir(&self, dir: &RelPath) -> Result<()> {
         if dir.is_root() {
             return Err(Error::new(ErrorCode::Unsupported, "the root cannot be removed"));
         }
-        fs::remove_dir(self.full(dir)).map_err(|e| Error::from(e).at(dir))
+        fs::remove_dir(&*self.place(dir)?).map_err(|e| Error::from(e).at(dir))
     }
 
     fn set_modified(&self, path: &RelPath, unix_ms: i64) -> Result<()> {
@@ -105,18 +158,33 @@ impl Volume for LocalVolume {
         } else {
             UNIX_EPOCH - Duration::from_millis(unix_ms.unsigned_abs())
         };
-        sys::open_for_times(&self.full(path)).and_then(|f| f.set_modified(time)).map_err(|e| Error::from(e).at(path))
+        sys::open_for_times(&self.place(path)?).and_then(|f| f.set_modified(time)).map_err(|e| Error::from(e).at(path))
     }
 
     fn has_trash(&self) -> bool {
-        true
+        self.trash
     }
 
+    fn can_trash(&self, path: &RelPath) -> bool {
+        self.trash && !path.is_root() && self.place(path).is_ok_and(|p| sys::can_trash(&p).unwrap_or(false))
+    }
+
+    /// `Unsupported` if the trash does not take this item: only a permanent deletion can.
     fn trash(&self, path: &RelPath) -> Result<()> {
+        let refused = |detail: &str| Err(Error::new(ErrorCode::Unsupported, detail).at(path));
         if path.is_root() {
-            return Err(Error::new(ErrorCode::Unsupported, "the root cannot be removed"));
+            return refused("the root cannot be removed");
         }
-        trash::delete(self.full(path)).map_err(|e| Error::new(ErrorCode::Io, e.to_string()).at(path))
+        if !self.trash {
+            return refused("no trash on this storage");
+        }
+        let place = self.place(path)?;
+        // Else the `trash` crate would copy the item to the trash of the system disk, then
+        // delete it, without progress and without a way to stop.
+        if !sys::can_trash(&place).map_err(|e| Error::from(e).at(path))? {
+            return refused("no trash on this disk for this item");
+        }
+        trash::delete(&*place).map_err(|e| sys::trash_error(e).at(path))
     }
 
     fn windows_names(&self) -> bool {
@@ -124,7 +192,7 @@ impl Volume for LocalVolume {
     }
 
     fn local_path(&self, path: &RelPath) -> Option<PathBuf> {
-        Some(self.full(path))
+        self.full(path).ok()
     }
 }
 
@@ -152,7 +220,7 @@ impl WriteStream for LocalWriter {
     }
 }
 
-fn entry(name: String, addressable: bool, meta: &Metadata) -> Entry {
+fn entry(name: String, addressable: bool, meta: &Metadata, path: impl FnOnce() -> PathBuf) -> Entry {
     let t = meta.file_type();
     let kind = if t.is_symlink() {
         EntryKind::Symlink
@@ -169,7 +237,7 @@ fn entry(name: String, addressable: bool, meta: &Metadata) -> Entry {
         name,
         kind,
         size,
-        on_disk: if kind == EntryKind::File { sys::on_disk(meta).min(size) } else { 0 },
+        on_disk: if kind == EntryKind::File { sys::on_disk(meta, path).min(size) } else { 0 },
         modified: meta.modified().ok().map(unix_ms),
         addressable,
         hard_link: if kind == EntryKind::File { sys::hard_link(meta) } else { None },
@@ -180,125 +248,6 @@ fn unix_ms(t: SystemTime) -> i64 {
     match t.duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_millis() as i64,
         Err(e) => -(e.duration().as_millis() as i64),
-    }
-}
-
-#[cfg(unix)]
-mod sys {
-    use super::*;
-    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
-
-    fn cstr(p: &Path) -> io::Result<std::ffi::CString> {
-        std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other)
-    }
-
-    #[allow(clippy::unnecessary_cast)]
-    pub fn space(p: &Path) -> io::Result<Space> {
-        let c = cstr(p)?;
-        let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-        // SAFETY: `c` is a valid C string and `s` is written by the call when it returns 0.
-        if unsafe { libc::statvfs(c.as_ptr(), s.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let s = unsafe { s.assume_init() };
-        let unit = s.f_frsize as u64;
-        Ok(Space { total: s.f_blocks as u64 * unit, free: s.f_bavail as u64 * unit })
-    }
-
-    pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            let (a, b) = (cstr(from)?, cstr(to)?);
-            // SAFETY: both are valid C strings.
-            let r = unsafe {
-                libc::syscall(
-                    libc::SYS_renameat2,
-                    libc::AT_FDCWD,
-                    a.as_ptr(),
-                    libc::AT_FDCWD,
-                    b.as_ptr(),
-                    libc::RENAME_NOREPLACE,
-                )
-            };
-            if r == 0 {
-                return Ok(());
-            }
-            let e = io::Error::last_os_error();
-            // Not supported by this file system (NFS, some FUSE): fall through.
-            let unsupported = matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP));
-            if !unsupported && !(e.kind() == io::ErrorKind::AlreadyExists && same_file(from, to)) {
-                return Err(e);
-            }
-        }
-        if fs::symlink_metadata(to).is_ok() && !same_file(from, to) {
-            return Err(io::ErrorKind::AlreadyExists.into());
-        }
-        fs::rename(from, to)
-    }
-
-    /// Case change on a file system that ignores case.
-    fn same_file(a: &Path, b: &Path) -> bool {
-        let differs_only_by_case = a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
-        differs_only_by_case
-            && matches!((fs::symlink_metadata(a), fs::symlink_metadata(b)),
-                (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
-    }
-
-    pub fn open_for_times(p: &Path) -> io::Result<File> {
-        File::open(p)
-    }
-    pub fn is_hidden(name: &str, _: &Metadata) -> bool {
-        name.starts_with('.')
-    }
-    pub fn on_disk(m: &Metadata) -> u64 {
-        m.blocks() * 512
-    }
-    pub fn hard_link(m: &Metadata) -> Option<(u64, u64)> {
-        (m.nlink() > 1).then(|| (m.dev(), m.ino()))
-    }
-}
-
-#[cfg(windows)]
-mod sys {
-    use super::*;
-    use std::os::windows::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS, GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
-
-    fn wide(p: &Path) -> Vec<u16> {
-        p.as_os_str().encode_wide().chain([0]).collect()
-    }
-
-    pub fn space(p: &Path) -> io::Result<Space> {
-        let (mut free, mut total) = (0u64, 0u64);
-        // SAFETY: the path is NUL-terminated and the pointers are valid for the call.
-        let ok = unsafe { GetDiskFreeSpaceExW(wide(p).as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
-        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(Space { total, free }) }
-    }
-
-    pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-        // Without MOVEFILE_REPLACE_EXISTING, an existing target is an error.
-        // SAFETY: both paths are NUL-terminated.
-        let ok = unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), MOVEFILE_WRITE_THROUGH) };
-        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-    }
-
-    pub fn open_for_times(p: &Path) -> io::Result<File> {
-        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
-        OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(p)
-    }
-    pub fn is_hidden(_: &str, m: &Metadata) -> bool {
-        m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
-    }
-    pub fn on_disk(m: &Metadata) -> u64 {
-        m.len()
-    }
-    pub fn hard_link(_: &Metadata) -> Option<(u64, u64)> {
-        None
     }
 }
 
@@ -343,5 +292,78 @@ mod tests {
         assert_eq!(v.stat(&p("lien")).unwrap().kind, EntryKind::Symlink);
         v.remove_file(&p("lien")).unwrap();
         assert!(tmp.path().join("cible/garder.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_replaced_by_a_link_is_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (shared, other) = (tmp.path().join("shared"), tmp.path().join("other"));
+        fs::create_dir_all(other.join("deep")).unwrap();
+        fs::write(other.join("deep/keep.txt"), "x").unwrap();
+        fs::create_dir(&shared).unwrap();
+        std::os::unix::fs::symlink(&other, shared.join("sub")).unwrap();
+        std::os::unix::fs::symlink(&shared, tmp.path().join("root")).unwrap();
+        fs::write(shared.join("mine.txt"), "x").unwrap();
+        // The root itself can be a link.
+        let v = LocalVolume::new(tmp.path().join("root"));
+        let refused = |r: Result<()>| assert_eq!(r.unwrap_err().code, ErrorCode::Unsupported);
+        refused(v.list_own(&p("sub")).map(drop));
+        refused(v.list_own(&p("sub/deep")).map(drop));
+        refused(v.open_read(&p("sub/deep/keep.txt")).map(drop));
+        refused(v.create_new(&p("sub/new.txt")).map(drop));
+        refused(v.rename(&p("sub/deep"), &p("stolen")));
+        refused(v.remove_file(&p("sub/deep/keep.txt")));
+        refused(v.trash(&p("sub/deep")));
+        assert!(other.join("deep/keep.txt").exists());
+
+        let names: Vec<_> = v.list_own(&p("")).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        v.create_dir(&p("dir")).unwrap();
+        v.rename(&p("mine.txt"), &p("dir/mine.txt")).unwrap();
+        assert_eq!(v.list_own(&p("dir")).unwrap().len(), 1);
+        v.remove_file(&p("dir/mine.txt")).unwrap();
+        v.remove_dir(&p("dir")).unwrap();
+    }
+
+    /// The home trash and `/dev/shm` are on two disks.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trash_never_copies_to_another_disk() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: always succeeds.
+        let Ok(tmp) = tempfile::tempdir_in("/dev/shm") else { return };
+        if unsafe { libc::getuid() } == 0 {
+            return;
+        }
+        let v = LocalVolume::new("/dev/shm");
+        let locked = p(tmp.path().file_name().unwrap().to_str().unwrap());
+        let item = locked.join("item").unwrap();
+        fs::create_dir(tmp.path().join("item")).unwrap();
+        fs::write(tmp.path().join("item/a.txt"), "x").unwrap();
+        assert!(v.can_trash(&item));
+        assert!(!v.with_trash(false).can_trash(&item));
+
+        // The trash of the disk can be created, but the item cannot be taken out of its folder.
+        let v = LocalVolume::new("/dev/shm");
+        let rights = |mode| fs::set_permissions(tmp.path(), fs::Permissions::from_mode(mode)).unwrap();
+        rights(0o500);
+        let result = (v.can_trash(&item), v.trash(&item).unwrap_err().code);
+        rights(0o700);
+        assert_eq!(result, (false, ErrorCode::Unsupported));
+        assert!(tmp.path().join("item/a.txt").exists());
+
+        // /proc never takes a trash folder.
+        assert!(!LocalVolume::new("/proc").can_trash(&p("self")));
+    }
+
+    #[test]
+    fn names_that_win32_would_change() {
+        for bad in ["notes.txt.", "notes ", r"C:\Users", "a:b"] {
+            assert!(altered_by_win32(bad), "{bad}");
+        }
+        for good in ["aux.h", ".profile", "a b", "\u{65e5}\u{672c}"] {
+            assert!(!altered_by_win32(good), "{good}");
+        }
     }
 }
