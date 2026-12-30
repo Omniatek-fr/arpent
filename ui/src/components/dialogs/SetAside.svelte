@@ -2,7 +2,7 @@
   import type { SetAsidePlan, SetAsideRequest } from '../../lib/api';
   import { i18n } from '../../lib/i18n/index.svelte';
   import { app } from '../../lib/state/app.svelte';
-  import { duplicates } from '../../lib/state/duplicates.svelte';
+  import { ASIDE_FOLDER, duplicates } from '../../lib/state/duplicates.svelte';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
 
@@ -23,7 +23,7 @@
   {#if plan.files}
     {#if plan.program}<div class="warn"><Icon name="warning" /><p><strong>{t.dup.askProgram}</strong><br />{t.dup.askProgramMore}</p></div>{/if}
     {#if plan.acrossDisks}<div class="warn"><Icon name="warning" /><p><strong>{t.dup.askAcross}</strong><br />{t.dup.askAcrossMore}</p></div>{/if}
-    <p>{t.dup.askExplain('Arpent-duplicates')}</p>
+    <p>{t.dup.askExplain(ASIDE_FOLDER)}</p>
   {/if}
   {#snippet actions()}
     {#if plan.files}

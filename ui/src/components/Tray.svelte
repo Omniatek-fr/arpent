@@ -6,8 +6,9 @@
   import { nameOf, shown } from '../lib/paths';
   import { allowed, describe, paste } from '../lib/state/actions.svelte';
   import { app } from '../lib/state/app.svelte';
+  import { duplicates } from '../lib/state/duplicates.svelte';
   import { explorer } from '../lib/state/explorer.svelte';
-  import { pace, portion } from '../lib/state/progress';
+  import { pace, portion, reading } from '../lib/state/progress';
   import ErrorText from './ErrorText.svelte';
   import Icon from './Icon.svelte';
   import Meter from './Meter.svelte';
@@ -35,9 +36,11 @@
     if (j.archive) return t.doneArchive(i18n.bytes(j.archive.sourceBytes), i18n.bytes(j.archive.archiveBytes));
     if (!j.report || j.report.unmeasured) return t.done;
     const files = i18n.number(j.report.files);
+    if (setAside(j)) return t.dup.doneAside(files, j.report.files === 1, i18n.bytes(j.report.bytes));
     if (j.kind === 'duplicates') return t.dup.doneSearch(files, i18n.bytes(j.report.bytes));
     return j.kind === 'scan' ? t.doneScan(files, i18n.bytes(j.report.bytes)) : t.doneOp(files, j.report.files === 1, i18n.bytes(j.report.bytes));
   }
+  const setAside = (j: Job) => j.kind === 'setAside' && !!j.report?.files;
   /** Some errors mean something else for a whole operation than for one file. */
   function reason(j: Job): string | undefined {
     if (j.kind === 'archive' && j.error?.code === 'verificationFailed') return t.archiveDiffers;
@@ -61,16 +64,17 @@
           <div class="how">
             {#if j.state === 'running'}
               <Meter value={p} label="{heading(j)}, {shown(j.title)}" />
-              <div class="line muted"><span>{pace(j)}</span><span class="cut name current">{shown(nameOf(j.progress.current))}</span></div>
+              <div class="line muted"><span>{pace(j)}</span><span class="cut name current">{shown(nameOf(reading(j)))}</span></div>
             {:else if j.state === 'failed' && j.error}
               <div class="failed"><Icon name="warning" size={14} /><ErrorText error={j.error} text={reason(j)} /></div>
             {:else}
               <div class="line">
                 <Icon name={j.state === 'done' ? 'check' : 'close'} size={14} />
-                <span>{outcome(j)}</span>
+                <span>{outcome(j)}{setAside(j) && duplicates.batches.length ? ` ${t.dup.doneAsideHint(j.report!.files === 1)}` : ''}</span>
+                {#if setAside(j) && duplicates.batches.length}<button class="link" onclick={() => duplicates.showAside()}>{t.view}</button>{/if}
                 {#if skipped(j).length}
-                  <span>{j.kind === 'duplicates' ? t.dup.unreadable(i18n.number(skipped(j).length), skipped(j).length === 1) : t.skippedCount(skipped(j).length)}</span>
-                  <button class="link" onclick={() => app.open({ kind: 'skipped', items: skipped(j), job: j.kind })}>{t.view}</button>
+                  <span>{j.kind === 'duplicates' ? t.dup.unreadable(i18n.number(skipped(j).length), skipped(j).length === 1) : t.skippedCount(skipped(j).length)}
+                    <button class="link" onclick={() => app.open({ kind: 'skipped', items: skipped(j), job: j.kind })}>{t.view}</button></span>
                 {/if}
                 {#if j.kind === 'duplicates' && app.view.screen !== 'duplicates'}
                   <button class="link" onclick={() => app.go({ screen: 'duplicates' })}>{t.dup.showResults}</button>

@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { i18n } from '../lib/i18n/index.svelte';
   import { nameOf, shown } from '../lib/paths';
   import { app } from '../lib/state/app.svelte';
-  import { duplicates, fullPath } from '../lib/state/duplicates.svelte';
-  import { pace, portion } from '../lib/state/progress';
+  import { duplicates, fullPath, SIZES } from '../lib/state/duplicates.svelte';
+  import { pace, portion, reading } from '../lib/state/progress';
   import AsideList from './AsideList.svelte';
   import CopyGroups from './CopyGroups.svelte';
   import DuplicatesForm from './DuplicatesForm.svelte';
@@ -29,7 +29,9 @@
   });
 
   // New results come in above and below what is being read: that stays where it is.
-  let held: { row: HTMLElement; focus: HTMLElement | null; y: number } | null = null;
+  // With new numbers, a row is found again by what it shows.
+  let held: { rows: { node: HTMLElement; anchor: string | undefined; y: number }[]; focus: HTMLElement | null } | null = null;
+  let search: number | undefined;
   const watch = () => [duplicates.results, duplicates.opened, duplicates.batches, duplicates.openBatch, duplicates.groups];
   $effect.pre(() => {
     watch();
@@ -43,16 +45,36 @@
     const focus = document.activeElement instanceof HTMLElement && scroller.contains(document.activeElement) ? document.activeElement : null;
     const own = focus?.closest<HTMLElement>('[data-row]');
     const open = scroller.querySelector<HTMLElement>('[data-row="open"]');
-    const row = own && inView(own) ? own : open && inView(open) ? open
-      : scroller.scrollTop > 0 ? [...scroller.querySelectorAll<HTMLElement>('[data-row]')].find(inView) : null;
-    if (row) held = { row, focus, y: row.getBoundingClientRect().top };
+    const first = [own, open].filter((n) => !!n && inView(n)) as HTMLElement[];
+    const others = first.length || scroller.scrollTop > 0 ? [...scroller.querySelectorAll<HTMLElement>('[data-row]')].filter(inView) : [];
+    const rows = [...first, ...others].map((node) => ({ node, anchor: node.dataset.anchor, y: node.getBoundingClientRect().top }));
+    if (rows.length) held = { rows, focus };
   });
   $effect(() => {
     watch();
-    if (!held?.row.isConnected) return;
-    scroller.scrollTop += held.row.getBoundingClientRect().top - held.y;
+    const renumbered = search !== duplicates.results?.search;
+    search = duplicates.results?.search;
+    if (!held) return;
+    const now = renumbered ? new Map([...scroller.querySelectorAll<HTMLElement>('[data-row]')].map((n) => [n.dataset.anchor, n])) : null;
+    for (const { node, anchor, y } of held.rows) {
+      const row = now ? now.get(anchor) : node.isConnected ? node : null;
+      if (!row) continue;
+      scroller.scrollTop += row.getBoundingClientRect().top - y;
+      break;
+    }
     // A row that moves in the list loses the focus.
     if (held.focus?.isConnected && document.activeElement === document.body) held.focus.focus({ preventScroll: true });
+  });
+
+  // Asked from the list of operations.
+  $effect(() => {
+    if (!duplicates.seeking || !duplicates.ready || !duplicates.batches.length) return;
+    untrack(() => (duplicates.seeking = false));
+    void tick().then(() => {
+      const title = document.getElementById('aside-title');
+      title?.scrollIntoView({ block: 'start' });
+      title?.focus({ preventScroll: true });
+    });
   });
 
   function tabKeys(e: KeyboardEvent) {
@@ -90,7 +112,7 @@
           </div>
           {#if job}
             <Meter value={portion(job)} label={t.dup.searching} />
-            <div class="current cut name muted">{shown(nameOf(job.progress.current)) || '\u00a0'}</div>
+            <div class="current cut name muted">{shown(nameOf(reading(job))) || '\u00a0'}</div>
           {/if}
           <p class="muted">{t.dup.pauseHint}</p>
         </section>
@@ -102,7 +124,7 @@
             <button class="btn small primary" disabled={duplicates.starting || !!duplicates.blocked} onclick={() => duplicates.search(results.params)}><Icon name="play" size={12} />{t.dup.resume}</button>
           </div>
           {#if failed}<ErrorText error={failed} />{/if}
-          <p class="muted">{t.dup.pausedHint}</p>
+          <p class="muted">{t.dup.pausedHint}{results.params.places.some((p) => app.scanJob(p.location)) ? ` ${t.dup.scanGoesOn}` : ''}</p>
         </section>
       {/if}
 
@@ -117,7 +139,16 @@
           <button class="link" onclick={() => app.open({ kind: 'skipped', items: unread })}>{t.view}</button></p>
       {/if}
 
+      {#if results.sameFile}<p class="muted same">{t.dup.sameFile(i18n.number(results.sameFile), results.sameFile === 1)}</p>{/if}
+
       <AsideList />
+
+      {#if duplicates.restored && !duplicates.searching}
+        <div class="restored" role="status">
+          <p>{t.dup.restored}</p>
+          <button class="btn small" disabled={duplicates.starting || !!duplicates.blocked} onclick={() => duplicates.search(results.params)}><Icon name="refresh" size={14} />{t.dup.again}</button>
+        </div>
+      {/if}
 
       {#if results.groups}
         <div class="tabs" role="tablist" tabindex="-1" aria-label={t.dup.views} onkeydown={tabKeys}>
@@ -128,9 +159,12 @@
         <div id="dup-panel" role="tabpanel" aria-labelledby="dup-{duplicates.view}">
           {#if duplicates.view === 'folders'}<FolderPairs {results} />{:else}<CopyGroups {results} />{/if}
         </div>
-      {:else}
-        <p class="none">{results.state !== 'complete' ? t.dup.noneYet : duplicates.cleared ? t.dup.noneLeft : t.dup.none}</p>
-        {#if results.state === 'complete'}<p class="muted">{duplicates.cleared ? t.dup.noneLeftHint : t.dup.noneHint}</p>{/if}
+      {:else if duplicates.cleared}
+        {#if !duplicates.restored}<p class="none">{t.dup.noneLeft}</p><p class="muted">{t.dup.noneLeftHint}</p>{/if}
+      {:else if results.state !== 'complete'}<p class="none">{t.dup.noneYet}</p>
+      {:else if !duplicates.restored}
+        <p class="none">{t.dup.none(i18n.bytes(results.params.minSize))}</p>
+        <p class="muted">{results.params.minSize > SIZES[0]! ? t.dup.noneHint : t.dup.noneHintPlaces}</p>
       {/if}
     {/if}
   </div>
@@ -163,6 +197,8 @@
   dd { font-size: 20px; font-weight: 600; line-height: 1.3; }
   .unread { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
   .unread :global(svg) { color: var(--full-ink); }
+  .same { margin-top: 10px; font-size: 12px; }
+  .restored { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; padding: 8px 12px; border: 1px solid var(--line-2); background: var(--wash-weak); }
   .tabs { position: sticky; top: -16px; z-index: 3; display: flex; height: 34px; margin-top: 22px; border-bottom: 1px solid var(--line-2); background: var(--surface); }
   [role='tab'] { position: relative; height: 100%; padding: 0 12px; border: 0; background: none; color: var(--ink-2); }
   [role='tab']:hover { color: var(--ink); background: var(--hover); }

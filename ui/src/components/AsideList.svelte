@@ -21,7 +21,7 @@
 {#if batches.length}
   <section aria-labelledby="aside-title">
     <div class="title">
-      <h2 id="aside-title">{t.dup.aside}</h2>
+      <h2 id="aside-title" tabindex="-1">{t.dup.aside}</h2>
       <span class="muted">{t.transferSize(i18n.number(files), files === 1, i18n.bytes(bytes))}</span>
     </div>
     <p class="muted hint">{t.dup.asideHint}{blocked ? ` ${blocked}` : ''}</p>
@@ -49,7 +49,7 @@
             <div class="missing" role="alert">
               <Icon name="warning" size={14} />
               <p>{t.dup.missing} {t.dup.missingHint}</p>
-              <button class="btn small" onclick={() => duplicates.forget(b)}>{t.dup.forget}</button>
+              <button class="btn small" onclick={() => app.open({ kind: 'forgetAside', batch: b })}>{t.dup.forget}</button>
             </div>
           {/if}
           {#if open}
@@ -71,7 +71,7 @@
 <style>
   section { margin-top: 22px; }
   .title { display: flex; align-items: baseline; gap: 12px; }
-  h2 { font-size: 14px; }
+  h2 { font-size: 14px; scroll-margin-top: 12px; }
   .hint { padding-bottom: 8px; border-bottom: 1px solid var(--line-2); font-size: 12px; }
   section > ul > li { border-bottom: 1px solid var(--line); }
   .batch { display: grid; grid-template-columns: max-content minmax(100px, 1fr) max-content max-content; align-items: center; gap: 4px 16px; padding: 6px 0; }

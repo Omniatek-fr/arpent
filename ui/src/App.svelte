@@ -12,6 +12,7 @@
   import Delete from './components/dialogs/Delete.svelte';
   import EmptyAside from './components/dialogs/EmptyAside.svelte';
   import Forget from './components/dialogs/Forget.svelte';
+  import ForgetAside from './components/dialogs/ForgetAside.svelte';
   import Help from './components/dialogs/Help.svelte';
   import Quit from './components/dialogs/Quit.svelte';
   import Update from './components/dialogs/Update.svelte';
@@ -86,6 +87,7 @@
     {:else if d.kind === 'source'}<Source job={d.job} />
     {:else if d.kind === 'setAside'}<SetAside request={d.request} plan={d.plan} keep={d.keep} />
     {:else if d.kind === 'emptyAside'}<EmptyAside batch={d.batch} />
+    {:else if d.kind === 'forgetAside'}<ForgetAside batch={d.batch} />
     {:else}<SkippedItems items={d.items} job={d.job} />{/if}
   {/key}
 {/if}

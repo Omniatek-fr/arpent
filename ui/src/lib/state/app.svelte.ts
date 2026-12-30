@@ -31,6 +31,7 @@ export type Dialog =
   /** `keep`: the folder that stays, for a pair. */
   | { kind: 'setAside'; request: SetAsideRequest; plan: SetAsidePlan; keep: string | null }
   | { kind: 'emptyAside'; batch: AsideBatch }
+  | { kind: 'forgetAside'; batch: AsideBatch }
   | { kind: 'skipped'; items: Skipped[]; job?: JobKind };
 
 export type View = { screen: 'storage' } | { screen: 'duplicates' } | { screen: 'explorer'; location: string; path: string };
@@ -229,8 +230,6 @@ class App {
       return;
     }
     if (job.kind === 'scan') void this.readScan(job.location);
-    // A search scans first the places that never were.
-    else if (job.kind === 'duplicates') for (const l of this.locations) { if (!this.scans[l.id]) void this.readScan(l.id); }
     else void this.refreshSpaces();
     for (const f of this.afterJob) f(job);
   }

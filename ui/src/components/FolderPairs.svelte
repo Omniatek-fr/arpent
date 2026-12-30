@@ -15,8 +15,12 @@
   const covers = (p: DuplicatePair, from: 'a' | 'b'): string | null => {
     const total = from === 'a' ? p.filesInA : p.filesInB;
     if (total === null || total < p.files) return null;
-    const [x, y] = from === 'a' ? ['A', 'B'] : ['B', 'A'];
-    return total === p.files ? t.dup.coverAll(x!, y!) : t.dup.cover(i18n.number(p.files), p.files === 1, i18n.number(total), x!, y!);
+    const [x, y] = from === 'a' ? ['A', 'B'] as const : ['B', 'A'] as const;
+    const size = i18n.bytes(results.params.minSize);
+    const cover = total === p.files ? t.dup.coverAll(x, y, size) : t.dup.cover(i18n.number(p.files), p.files === 1, i18n.number(total), x, y, size);
+    // Nobody should read here that the whole folder has a copy.
+    const others = (from === 'a' ? (p.allInA ?? 0) : (p.allInB ?? 0)) - total;
+    return others > 0 ? `${cover} ${t.dup.alsoHolds(x, i18n.number(others), others === 1)}` : cover;
   };
   /** The folder that is the most contained in the other says the most. */
   const best = (p: DuplicatePair) => ((p.filesInB ?? Infinity) < (p.filesInA ?? Infinity) ? covers(p, 'b') : covers(p, 'a')) ?? covers(p, 'b');
@@ -44,10 +48,10 @@
 {/snippet}
 
 <ul>
-  {#each results.pairs as p (pairKey(p))}
+  {#each results.pairs as p (p.id)}
     {const same = $derived(oneFolder(p))}
-    {const open = $derived(duplicates.opened?.key === pairKey(p))}
-    <li data-row={open ? 'open' : ''}>
+    {const open = $derived(duplicates.isOpen(p))}
+    <li data-row={open ? 'open' : ''} data-anchor={pairKey(p)}>
       <button class="head" aria-expanded={open} onclick={() => duplicates.open(p)}>
         <span class={['twist', { open }]}><Icon name="right" size={12} /></span>
         <span class="sides">
@@ -80,7 +84,7 @@
                     <input type="radio" name="keep" value={side} disabled={locked(other)} bind:group={duplicates.keep} />
                     <span>
                       <b>{t.dup.keep(letter)}</b> <span class="name path">{fullPath(p[side])}</span>
-                      <small>{locked(other) ? t.dup.keepReadOnly(otherLetter) : t.dup.keepHint(i18n.number(p.files), p.files === 1, otherLetter)}{covers(p, side) ? ` ${covers(p, side)}.` : ''}</small>
+                      <small>{locked(other) ? t.dup.keepReadOnly(otherLetter) : t.dup.keepHint(i18n.number(p.files), p.files === 1, otherLetter)}{covers(p, side === 'a' ? 'b' : 'a') ? ` ${covers(p, side === 'a' ? 'b' : 'a')}` : ''}</small>
                     </span>
                   </label>
                   <button class="tool" title={t.dup.showFolder(fullPath(p[side]))} aria-label={t.dup.showFolder(fullPath(p[side]))} onclick={() => openFolder(p[side])}><Icon name="folder" /></button>
@@ -110,10 +114,10 @@
             {/each}
           </div>
           {#if opened.loading}<div class="more muted" role="status">{t.dup.reading}</div>
-          {:else if opened.files.length < p.files}
+          {:else if opened.files.length < p.rows}
             <div class="more muted">
-              <span>{t.dup.shownOf(i18n.number(opened.files.length), i18n.number(p.files))}</span>
-              <button class="link" onclick={() => duplicates.moreFiles(p)}>{t.dup.showMore}</button>
+              <span>{t.dup.shownOf(i18n.number(opened.files.length), i18n.number(p.rows))}</span>
+              <button class="link" onclick={() => duplicates.moreFiles()}>{t.dup.showMore}</button>
             </div>
           {/if}
         </div>
@@ -121,6 +125,12 @@
     </li>
   {/each}
 </ul>
+{#if results.unpaired || !results.pairs.length}
+  <p class="rest">
+    {results.unpaired && results.pairs.length ? count(results.unpaired, t.dup.unpaired) : t.dup.unpairedAll}
+    <button class="link" onclick={() => (duplicates.view = 'files')}>{t.dup.seeByFiles}</button>
+  </p>
+{/if}
 {#if results.morePairs}<p class="rest muted">{t.dup.morePairs(i18n.number(results.morePairs), results.morePairs === 1)}</p>{/if}
 
 <style>
