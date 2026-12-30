@@ -122,11 +122,8 @@ impl Updates {
         let found = updater.check().await.map_err(explain)?;
         self.remember(|m| m.checked_at = now);
         let info = found.as_ref().map(describe);
-        *lock(&self.found) = found.map(|mut update| {
-            // The limit above is for the question, not for the package.
-            update.timeout = None;
-            update
-        });
+        // The time limit above is for this question only, not for the package.
+        *lock(&self.found) = found;
         Ok(info.filter(|i| asked || !lock(&self.memory).is_put_off(&i.version, now)))
     }
 
@@ -280,12 +277,13 @@ fn install_package(package: &[u8]) -> Result<()> {
     let output = Command::new(PKEXEC).args([APT, "install", "--yes", "--no-remove"]).arg(file.path()).output()?;
     match output.status.code() {
         Some(0) => Ok(()),
-        // Refused, or the window was closed.
-        Some(126 | 127) => Err(Error::cancelled()),
+        // The user closed the window that asks for the password.
+        Some(126) => Err(Error::cancelled()),
+        // 127: a wrong password, or nothing to ask for it on this desktop.
         code => {
             let text = String::from_utf8_lossy(&output.stderr);
             let last: Vec<&str> = text.lines().rev().take(3).collect();
-            Err(Error::new(ErrorCode::Io, format!("apt-get {code:?}: {}", last.join(" / "))))
+            Err(Error::new(ErrorCode::Io, format!("installation, code {code:?}: {}", last.join(" / "))))
         }
     }
 }
