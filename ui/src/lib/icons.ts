@@ -39,6 +39,7 @@ export const icons = {
   eyeOff: 'M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8M3 13.5l10-11',
   more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
   scan: 'M2 11.5 13.5 6.5M2 14.5V9M13.5 9.5V4M5.5 8v2M9 6.5v2',
+  help: 'M8 14.2A6.2 6.2 0 1 0 8 1.8a6.2 6.2 0 0 0 0 12.4M6.1 6.4a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2M8 11.4h.01',
   external: 'M8.5 2.5h5v5M13.5 2.5 7.5 8.5M6.5 4h-4v9.5H12v-4',
 } as const;
 export type IconName = keyof typeof icons;

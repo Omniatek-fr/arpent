@@ -51,7 +51,20 @@ async function element(css, t) {
       (arguments[1] === null || e.innerText.trim() === arguments[1] || e.ariaLabel === arguments[1])) ?? null`, css, t ?? null);
   return Object.values(found)[0];
 }
-const click = async (css, t) => s('POST', `/element/${await element(css, t)}/click`, {});
+const KEY = 'element-6066-11e4-a52e-4f735466cecf';
+/** The page can still move: servers are found meanwhile. */
+async function click(css, t) {
+  for (let i = 0; ; i++) {
+    const id = await element(css, t);
+    await run("arguments[0].scrollIntoView({ block: 'center' })", { [KEY]: id });
+    try {
+      return await s('POST', `/element/${id}/click`, {});
+    } catch (e) {
+      if (i === 4) throw e;
+      await pause(300);
+    }
+  }
+}
 const type = async (css, value) => s('POST', `/element/${await element(css)}/value`, { text: value });
 async function shot(name) {
   writeFileSync(join(work, `${name}.png`), Buffer.from(await s('GET', '/screenshot'), 'base64'));

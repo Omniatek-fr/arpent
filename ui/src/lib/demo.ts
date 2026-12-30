@@ -1,7 +1,7 @@
 // Invented data and simulated jobs, to work on the interface in a browser.
 // Addresses belong to the range reserved for documentation (RFC 5737).
 // ?keyring=off: no system keyring. ?deletion=stop: the first deletion of a source stops
-// half-way.
+// half-way. ?links=stop: no link opens.
 import type {
   Api, ApiError, ArchiveReport, Category, CategoryStat, Conflict, Entry, EntryKind, ErrorCode, FileHit, Job, JobKind,
   Location, OpReport, Part, ScanInfo, Server, Settings, Shelf, Skipped, Space, Target,
@@ -670,7 +670,10 @@ export const demoApi: Api = {
   async about() {
     return { version: '0.2.0' };
   },
-  async openLink() {},
+  async openLink(link) {
+    if (options.get('links') === 'stop') throw fail('io', 'No application is associated with this address');
+    console.info(`link: ${link}`);
+  },
 
   async settings() {
     return copyOf(settings);

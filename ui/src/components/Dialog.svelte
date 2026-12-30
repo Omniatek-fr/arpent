@@ -2,8 +2,10 @@
   import type { Snippet } from 'svelte';
   import { app } from '../lib/state/app.svelte';
 
-  let { title, children, actions, onsubmit, width = 460 }: {
+  let { title, children, actions, onsubmit, width = 460, flush = false }: {
     title: string; children: Snippet; actions: Snippet; onsubmit?: () => void; width?: number;
+    /** The content reaches the edges and scrolls by itself. */
+    flush?: boolean;
   } = $props();
   const id = $props.id();
 
@@ -34,7 +36,7 @@
     }}
   >
     <h2 {id}>{title}</h2>
-    <div class="body">{@render children()}</div>
+    <div class={['body', { flush }]}>{@render children()}</div>
     <div class="actions">{@render actions()}</div>
   </form>
 </dialog>
@@ -59,5 +61,6 @@
   .actions :global([data-first]:focus) { outline: 2px solid var(--accent); outline-offset: 1px; }
   h2 { padding: 16px 20px 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
   .body { padding: 12px 20px 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+  .body.flush { padding: 14px 0 0; overflow: hidden; }
   .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--plane); }
 </style>

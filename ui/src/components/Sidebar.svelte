@@ -1,4 +1,5 @@
 <script lang="ts">
+  import logo from '../assets/omniatek.jpg';
   import type { Location, Server } from '../lib/api';
   import { i18n } from '../lib/i18n/index.svelte';
   import { shown } from '../lib/paths';
@@ -54,6 +55,9 @@
       <Icon name="sidebar" />
     </button>
   </div>
+  <button class="maker" aria-label="{t.help.byBefore} Omniatek" title={t.help.aboutMaker} onclick={() => app.open({ kind: 'help', section: 'about' })}>
+    <img src={logo} alt="" width="28" height="28" />{#if open}<span>{t.help.byBefore} <b>Omniatek</b></span>{/if}
+  </button>
   <div class="tree">
     <button class="item" aria-current={app.view.screen === 'storage' ? 'page' : undefined} title={t.storage} onclick={() => app.go({ screen: 'storage' })}>
       <Icon name="storage" />{#if open}<span>{t.storage}</span>{/if}
@@ -96,6 +100,7 @@
   <div class="foot">
     <button class="item" title={t.addServer} onclick={() => app.open({ kind: 'addServer' })}><Icon name="plus" />{#if open}<span>{t.addServer}</span>{/if}</button>
     <button class="item" title="{t.settings} (Ctrl+,)" onclick={() => app.open({ kind: 'settings' })}><Icon name="settings" />{#if open}<span>{t.settings}</span>{/if}</button>
+    <button class="item" title="{t.help.title} (F1)" aria-keyshortcuts="F1" onclick={() => app.open({ kind: 'help' })}><Icon name="help" />{#if open}<span>{t.help.title}</span><span class="figure">F1</span>{/if}</button>
   </div>
 </nav>
 
@@ -105,6 +110,13 @@
   .top { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 8px; flex: none; }
   .brand { padding-left: 8px; font-size: 15px; font-weight: 600; }
   .top .tool[aria-expanded='true']:not(:hover) { background: none; }
+  .maker { display: flex; align-items: center; gap: 8px; flex: none; height: 36px; margin: -6px 4px 8px; padding: 0 4px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
+  .open .maker { padding-left: 12px; }
+  .maker:hover { background: var(--hover); }
+  .maker:hover span { text-decoration: underline; text-underline-offset: 3px; }
+  .maker:focus-visible { outline-offset: -2px; }
+  .maker img { display: block; }
+  .maker b { font-weight: 600; }
   .tree { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 8px; }
   h2 { margin: 16px 0 4px; padding: 0 12px; font-size: 12px; color: var(--ink-2); }
   hr { margin: 8px 6px; border: 0; border-top: 1px solid var(--line); }

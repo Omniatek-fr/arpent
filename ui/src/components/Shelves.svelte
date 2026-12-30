@@ -16,8 +16,11 @@
   import { explorer } from '../lib/state/explorer.svelte';
   import Icon from './Icon.svelte';
 
-  let { target, contents, only, cameFrom, focus, openMenu, onopening }: {
-    target: Target; contents: Contents; only: Category | null;
+  let { target, contents, byType, only, cameFrom, focus, openMenu, onopening }: {
+    target: Target; contents: Contents;
+    /** Colours tell the type of the content, instead of the rank of the shelf. */
+    byType: boolean;
+    only: Category | null;
     /** Path of the folder shown before. */
     cameFrom: string | null;
     /** The keyboard was in the cabinet shown before. */
@@ -40,6 +43,14 @@
   let scroller: HTMLElement;
 
   const { shelves } = $derived(contents);
+  const SHADES = 8;
+  /** Few shelves take neighbouring shades, many share the whole range. */
+  function shade(rank: number): string {
+    const steps = Math.min(Math.max(shelves.length - 1, SHADES - 1), 23);
+    const at = (Math.min(rank, steps) / steps) * (SHADES - 1);
+    const below = Math.min(Math.floor(at), SHADES - 2);
+    return `color-mix(in oklab, var(--shade-${below + 1}) ${Math.round((at - below) * 100)}%, var(--shade-${below}))`;
+  }
   const heights = $derived(thicknesses(shelves.map((s) => s.size), Math.max(120, height - TOP - FOOT - 8)));
   /** Where each shelf starts, and where the last one ends, on whole pixels. */
   const tops = $derived.by(() => {
@@ -225,7 +236,7 @@
             role="option" tabindex="-1" aria-selected={!s.grouped && !!marks.get(s.path)} aria-setsize={shelves.length} aria-posinset={i + 1}
             aria-label="{titleOf(s)}, {i18n.bytes(s.size)}, {t.shareOfFolder(share(s))}{s.grouped ? '' : `, ${kindOf(s)}`}{dir ? `, ${files(s)}` : ''}"
             data-shelf={i} data-drop={dir ? target.location : undefined} data-path={dir ? s.path : undefined}
-            style:transform="translateY({tops[i]}px)" style:height="{h}px" style:--tone="var(--cat-{s.category})"
+            style:transform="translateY({tops[i]}px)" style:height="{h}px" style:--tone={byType ? `var(--cat-${s.category})` : shade(i)}
           >
             <div class="label">
               {#if !s.grouped}<Icon name={dir ? 'folder' : s.kind === 'symlink' ? 'link' : 'file'} size={14} />{/if}
@@ -237,7 +248,7 @@
             {#if s.parts.length && room >= 16}
               <div class="things" style:height="{standing(room)}px">
                 {#each things(s) as p, k (k)}
-                  <div class={['thing', { others: p.grouped, off: only && (p.grouped || p.category !== only) }]} data-part={k} style:flex-grow={p.size / s.size} style:--tone="var(--cat-{p.category})">
+                  <div class={['thing', { others: p.grouped, off: only && (p.grouped || p.category !== only) }]} data-part={k} style:flex-grow={p.size / s.size} style:--tone={byType ? `var(--cat-${p.category})` : undefined}>
                     {#if !p.grouped && standing(room) >= 22}<span class="fits"><i></i><span class="name">{shown(p.name)}</span></span>{/if}
                   </div>
                 {/each}

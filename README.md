@@ -1,5 +1,7 @@
 # Arpent
 
+*Made by [Omniatek](https://omniatek.fr).*
+
 See the space of every disk of your computer and every share of your network in one window, find what fills them, and get room back.
 
 *[Lire en français](README.fr.md)*
@@ -12,11 +14,11 @@ Arpent is a desktop application for Linux and Windows. An *arpent* is an old Fre
 
 - **One view of all your storage.** Local disks, mounted network folders and SMB shares, with used and free space. Two shares of the same disk count once.
 - **Finds your servers** (mDNS and WS-Discovery), or takes a name or an address. No system mount and no administrator rights: Arpent speaks SMB 2 and 3 itself.
-- **Shows what takes the space**: folder sizes, a map, the largest files, a breakdown by type. The last scan is kept, even when the server is off.
+- **Shows what takes the space**: each folder drawn as a cabinet, where a shelf is as thick as its content is big, the largest files, a breakdown by type. Browse folders one by one, or open them in place as a tree. The last scan is kept, even when the server is off.
 - **Manages files** between any two places: copy, move, rename, delete, new folder.
 - **Turns a folder into an archive**, on the same disk: ZIP or 7z. Arpent reads the archive back, compares it with the folder, then asks whether to delete the source.
 
-![The map of a share](docs/screenshots/explorer-dark.png)
+![A folder as a cabinet, beside the tree](docs/screenshots/cabinet.png)
 
 ## How your files are protected
 

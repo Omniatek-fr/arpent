@@ -1,4 +1,5 @@
 <script lang="ts">
+  import logo from '../assets/omniatek.jpg';
   import type { Location, Server } from '../lib/api';
   import { i18n } from '../lib/i18n/index.svelte';
   import { shown } from '../lib/paths';
@@ -137,6 +138,12 @@
       <section><h2>{t.servers}</h2><p class="muted empty">{app.discovering ? t.searching : t.noServers}</p></section>
     {/if}
   {/each}
+
+  <footer>
+    <button onclick={() => app.open({ kind: 'help', section: 'about' })} title={t.help.aboutMaker}>
+      <img src={logo} alt="" width="40" height="40" /><span>{t.help.madeBy}<small>{t.help.about}</small></span>
+    </button>
+  </footer>
 </div>
 
 <style>
@@ -185,6 +192,11 @@
   .spin { display: inline-flex; }
   .spin.on { animation: turn 900ms linear infinite; }
   @keyframes turn { to { rotate: 360deg; } }
+  footer { margin-top: 40px; }
+  footer button { display: flex; align-items: center; gap: 12px; padding: 4px 8px 4px 4px; margin-left: -4px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
+  footer button:hover { background: var(--hover); }
+  footer img { display: block; }
+  footer small { display: block; width: fit-content; font-size: 12px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
   @container (max-width: 860px) {
     .place { grid-template-columns: 16px minmax(110px, 1fr) minmax(90px, 1fr) 200px max-content; }
     .scan { grid-column: 2 / -1; grid-row: 2; display: flex; gap: 16px; }

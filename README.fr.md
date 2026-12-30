@@ -1,10 +1,12 @@
 # Arpent
 
+*Conçu et développé par [Omniatek](https://omniatek.fr).*
+
 Voyez dans une seule fenêtre l'espace de tous les disques de votre ordinateur et de tous les partages de votre réseau, trouvez ce qui les remplit et récupérez de la place.
 
 *[Read in English](README.md)*
 
-![Tous les disques et partages, avec leur espace libre](docs/screenshots/storage.png)
+![Tous les disques et partages, avec leur espace libre](docs/screenshots/storage-fr.png)
 
 Arpent est une application de bureau pour Linux et Windows. L'arpent est une ancienne mesure de surface ; arpenter, c'est mesurer un terrain.
 
@@ -12,11 +14,11 @@ Arpent est une application de bureau pour Linux et Windows. L'arpent est une anc
 
 - **Une vue de tout le stockage.** Disques locaux, dossiers réseau montés et partages SMB, avec l'espace pris et l'espace libre. Deux partages d'un même disque comptent une fois.
 - **Recherche des serveurs** (mDNS et WS-Discovery), ou ajout par nom ou adresse. Ni montage système ni droits d'administrateur : Arpent parle lui-même SMB 2 et 3.
-- **Ce qui prend la place** : taille des dossiers, carte, plus gros fichiers, répartition par type. La dernière analyse reste disponible, même serveur éteint.
+- **Ce qui prend la place** : chaque dossier dessiné comme une armoire, où une étagère est aussi épaisse que son contenu est gros, plus gros fichiers, répartition par type. Les dossiers se parcourent un par un ou se déplient en arborescence. La dernière analyse reste disponible, même serveur éteint.
 - **Gestion des fichiers** entre deux lieux quelconques : copier, déplacer, renommer, supprimer, créer un dossier.
 - **Un dossier devient une archive**, sur le même disque : ZIP ou 7z. Arpent relit l'archive, la compare au dossier, puis demande s'il faut supprimer la source.
 
-![La carte d'un partage](docs/screenshots/largest-files-fr.png)
+![Un dossier en armoire, à côté de l'arborescence](docs/screenshots/cabinet-fr.png)
 
 ## Protection des fichiers
 

@@ -39,6 +39,16 @@
   --cat-other: #a7b1ad;
   --on-cat: #15211f;
 
+  /* Shades from the biggest shelf to the smallest: pine, sage, sand, clay, plum. */
+  --shade-0: #5b9c9f;
+  --shade-1: #86b8a5;
+  --shade-2: #bccb9c;
+  --shade-3: #ead09a;
+  --shade-4: #ecb08c;
+  --shade-5: #dd9697;
+  --shade-6: #b996bd;
+  --shade-7: #949fcb;
+
   /* The cabinet: frame and boards, back panel, light from above. */
   --case: #ffffff;
   --case-edge: #c3cdc9;
@@ -99,6 +109,15 @@
   --cat-program: #ae6748;
   --cat-other: #97a09d;
   --on-cat: #f4f8f7;
+
+  --shade-0: #3f9298;
+  --shade-1: #569a7f;
+  --shade-2: #869552;
+  --shade-3: #ab8b45;
+  --shade-4: #b8704a;
+  --shade-5: #b1595f;
+  --shade-6: #8d6399;
+  --shade-7: #5f70ac;
 
   --case: #364344;
   --case-edge: #465354;

@@ -3,7 +3,7 @@
 ```
 crates/engine   everything that is not interface; synchronous, no Tauri
   fs/           the Volume trait; local disks; SMB client
-  scan/         sizes of folders, treemap, saved scans
+  scan/         sizes of folders, content of a folder by size, saved scans
   ops/          copy, move, delete
   archive/      ZIP and 7z, read back and compared
   discovery     mDNS and WS-Discovery

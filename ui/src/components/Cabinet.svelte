@@ -1,3 +1,14 @@
+<script module lang="ts">
+  const saved = () => {
+    try {
+      return localStorage.getItem('arpent-colours');
+    } catch {
+      return null;
+    }
+  };
+  const colours = $state({ byType: saved() === 'types' });
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Category, Contents } from '../lib/api';
@@ -11,6 +22,15 @@
   let { answer, only = $bindable(), openMenu }: { answer: Answer<Contents>; only: Category | null; openMenu: (x: number, y: number) => void } = $props();
   const t = $derived(i18n.t);
   const ORDER: Category[] = ['video', 'image', 'audio', 'document', 'archive', 'diskImage', 'code', 'program', 'other'];
+
+  const byType = $derived(colours.byType || only !== null);
+  function colour(types: boolean) {
+    colours.byType = types;
+    if (!types) only = null;
+    try {
+      localStorage.setItem('arpent-colours', types ? 'types' : 'shades');
+    } catch { /* kept until the window closes */ }
+  }
 
   const keyOf = (a: Answer<Contents>) => `${a.target.location}\0${a.target.path}`;
   interface Layer { key: string; answer: Answer<Contents>; cameFrom: string | null; focus: boolean }
@@ -68,7 +88,7 @@
         {:else if !l.answer.value?.shelves.length}<p class="muted empty">{t.scanEmpty}</p>
         {:else}
           <Shelves
-            target={l.answer.target} contents={l.answer.value} {only} cameFrom={l.cameFrom} focus={l.focus} {openMenu}
+            target={l.answer.target} contents={l.answer.value} {byType} {only} cameFrom={l.cameFrom} focus={l.focus} {openMenu}
             onopening={(top, height) => (opening = { path: l.answer.target.path, top, height })}
           />
         {/if}
@@ -76,7 +96,12 @@
     {/each}
   </div>
   {#if present.size}
-    <ul class="legend" aria-label={t.legend}>
+    <div class="foot">
+    <div class="colours" role="group" aria-label={t.colours}>
+      <button aria-pressed={!byType} onclick={() => colour(false)}>{t.byShade}</button>
+      <button aria-pressed={byType} onclick={() => colour(true)}>{t.byTypeColour}</button>
+    </div>
+    {#if byType}<ul class="legend" aria-label={t.legend}>
       {#each ORDER.filter((c) => present.has(c) || c === only) as c (c)}
         <li>
           <button aria-pressed={only === c} onclick={() => (only = only === c ? null : c)}>
@@ -84,7 +109,8 @@
           </button>
         </li>
       {/each}
-    </ul>
+    </ul>{/if}
+    </div>
   {/if}
 </div>
 
@@ -93,7 +119,12 @@
   .area { position: relative; flex: 1; min-height: 0; overflow: hidden; }
   .layer { position: absolute; inset: 0; z-index: 1; background: var(--surface); }
   .layer:global([inert]) { z-index: 0; }
-  .legend { display: flex; flex-wrap: wrap; padding: 2px 8px 6px; flex: none; }
+  .foot { display: flex; align-items: start; gap: 6px; flex: none; min-height: 32px; padding: 2px 12px 6px; }
+  .colours { display: flex; flex: none; border: 1px solid var(--line); border-radius: var(--radius); }
+  .colours button { height: 22px; padding: 0 8px; border: 0; background: none; font-size: 12px; color: var(--ink-2); }
+  .colours button:hover { background: var(--hover); color: var(--ink); }
+  .colours [aria-pressed='true'] { background: var(--wash); color: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; flex: 1; }
   .legend button { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: var(--radius); background: none; font-size: 12px; white-space: nowrap; color: var(--ink-2); }
   .legend button:hover { background: var(--hover); color: var(--ink); }
   .legend [aria-pressed='true'] { border-color: var(--accent); background: var(--wash); color: var(--ink); }
