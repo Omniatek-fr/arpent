@@ -6,13 +6,15 @@ use std::{
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
     },
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-    FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_BACKUP_SEMANTICS, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
-    INVALID_FILE_SIZE, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_BACKUP_SEMANTICS,
+    GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetFileInformationByHandle, INVALID_FILE_SIZE, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW,
 };
 
 /// The path of an item whose folders were checked. Unlike on Linux, a folder replaced by a
@@ -129,6 +131,18 @@ fn allocated(p: &Path) -> io::Result<u64> {
 
 pub fn hard_link(_: &Metadata) -> Option<(u64, u64)> {
     None
+}
+
+pub fn identity(p: &Path) -> io::Result<Option<u64>> {
+    // No access right is needed, and a file that is only in the cloud is not downloaded.
+    let file = OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(p)?;
+    // SAFETY: a plain structure of integers.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open and the pointer is valid for the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Some(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow)))
 }
 
 pub fn can_trash(_: &Path) -> io::Result<bool> {

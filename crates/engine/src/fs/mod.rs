@@ -45,9 +45,10 @@ pub trait Volume: Send + Sync {
         false
     }
     fn stat(&self, path: &RelPath) -> Result<Entry>;
-    /// Two files of this volume with different identities are different files. Equal ones
-    /// are the same file under two names, or cannot be told apart. `None`: nothing is known.
-    fn identity(&self, _file: &RelPath) -> Result<Option<String>> {
+    /// The number of a file on its disk. Two files of one disk with different numbers are two
+    /// files. With equal numbers, even through two volumes, they may be one file with two names,
+    /// or seen by two ways. `None`: nothing is known.
+    fn identity(&self, _file: &RelPath) -> Result<Option<u64>> {
         Ok(None)
     }
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>>;

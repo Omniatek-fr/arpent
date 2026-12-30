@@ -103,6 +103,10 @@ impl Volume for LocalVolume {
         Ok(entry(path.file_name().unwrap_or_default().to_owned(), true, &meta, || full))
     }
 
+    fn identity(&self, file: &RelPath) -> Result<Option<u64>> {
+        sys::identity(&self.place(file)?).map_err(|e| Error::from(e).at(file))
+    }
+
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>> {
         let place = self.place(file)?;
         let at = |e: io::Error| Error::from(e).at(file);

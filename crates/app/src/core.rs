@@ -1,5 +1,6 @@
 //! What the interface can ask, without anything of Tauri: the commands only forward.
 use crate::{
+    duplicates::Duplicates,
     jobs::{ArchiveResult, Job, JobKind, Jobs, Output},
     opened,
     servers::{Servers, is_dead, same_disk, server_of, unknown},
@@ -61,8 +62,8 @@ pub struct Folders {
     pub cache: PathBuf,
 }
 
-struct Scan {
-    tree: RwLock<ScanTree>,
+pub(crate) struct Scan {
+    pub(crate) tree: RwLock<ScanTree>,
     /// Changed since it was saved.
     dirty: AtomicBool,
 }
@@ -73,6 +74,7 @@ type Change = (RelPath, Vec<String>);
 pub struct Core {
     pub servers: Servers,
     pub jobs: Jobs,
+    pub(crate) duplicates: Duplicates,
     folders: Folders,
     local: Mutex<HashMap<String, Arc<dyn Volume>>>,
     /// `None`: there is no saved scan either.
@@ -94,6 +96,7 @@ impl Core {
         folders: Folders,
         on_job: impl Fn(&Job) + Send + Sync + 'static,
         on_servers: impl Fn(Vec<crate::servers::Server>) + Send + Sync + 'static,
+        on_duplicates: impl Fn() + Send + Sync + 'static,
         open_path: impl Fn(PathBuf) -> Result<()> + Send + Sync + 'static,
     ) -> Arc<Self> {
         for (parent, name) in [(&folders.data, "scans"), (&folders.cache, "open")] {
@@ -106,6 +109,7 @@ impl Core {
         let core = Arc::new(Self {
             servers: Servers::new(settings, CredentialStore::new("Arpent"), shares_file, on_servers),
             jobs: Jobs::new(on_job),
+            duplicates: Duplicates::new(&folders.data, on_duplicates),
             folders,
             local: Mutex::default(),
             scans: Mutex::default(),
@@ -130,7 +134,7 @@ impl Core {
         self.save_scans();
     }
 
-    fn volume(&self, location: &str) -> Result<Arc<dyn Volume>> {
+    pub(crate) fn volume(&self, location: &str) -> Result<Arc<dyn Volume>> {
         if !location.starts_with("local:") {
             return self.servers.volume(location);
         }
@@ -236,7 +240,7 @@ impl Core {
         self.folders.data.join("scans").join(format!("{:016x}.scan", h.finish()))
     }
 
-    fn scan(&self, location: &str) -> Option<Arc<Scan>> {
+    pub(crate) fn scan(&self, location: &str) -> Option<Arc<Scan>> {
         if let Some(known) = lock(&self.scans).get(location) {
             return known.clone();
         }
@@ -282,6 +286,7 @@ impl Core {
                 self.jobs.cancel(job);
             }
             lock(&self.scans).remove(&share.id);
+            self.duplicates.forget_location(&share.id);
             let _alone = lock(&self.saving);
             let _ = fs::remove_file(self.scan_file(&share.id));
         }
@@ -351,7 +356,7 @@ impl Core {
 
     /// Brings the scan up to date for one folder: what is gone, what is new, and the items
     /// called `touched`, which are read again. Without effect on a location never scanned.
-    fn refresh(&self, location: &str, dir: &RelPath, touched: &[String], task: &Task) {
+    pub(crate) fn refresh(&self, location: &str, dir: &RelPath, touched: &[String], task: &Task) {
         self.note_change(location, dir, touched.to_vec());
         let Some(scan) = self.scan(location) else { return };
         let result = (|| {
@@ -405,7 +410,7 @@ impl Core {
     }
 
     /// In its own thread: a server that went silent would keep the job running.
-    fn refresh_spaces(self: &Arc<Self>) {
+    pub(crate) fn refresh_spaces(self: &Arc<Self>) {
         let core = self.clone();
         std::thread::spawn(move || core.servers.refresh_spaces());
     }
@@ -644,7 +649,7 @@ fn refuse_same_folder(
     Ok(())
 }
 
-fn title_of(location: &str) -> String {
+pub(crate) fn title_of(location: &str) -> String {
     location.split_once(':').map_or(location, |(_, rest)| rest).to_owned()
 }
 
@@ -653,7 +658,7 @@ fn title_of_paths(paths: &[RelPath]) -> String {
     if paths.len() > 1 { format!("{first} (+{})", paths.len() - 1) } else { first.to_owned() }
 }
 
-fn read<T>(l: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+pub(crate) fn read<T>(l: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
     l.read().unwrap_or_else(|e| e.into_inner())
 }
 fn write<T>(l: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {

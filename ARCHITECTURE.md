@@ -6,6 +6,7 @@ crates/engine   everything that is not interface; synchronous, no Tauri
   scan/         sizes of folders, content of a folder by size, saved scans
   ops/          copy, move, delete
   archive/      ZIP and 7z, read back and compared
+  dups/         duplicate files: search, folders in common, set aside, put back, empty
   discovery     mDNS and WS-Discovery
   credentials   system keyring
   settings      settings and known servers
@@ -13,6 +14,7 @@ crates/app      the application
   servers       known servers, sign-in, shares
   jobs          long operations: one thread each, progress events
   core          what the interface can ask
+  duplicates    results of the search of duplicates, what to set aside
   opened        temporary copies of the files opened from a share
   main          Tauri commands, which only forward to core
 ui              Svelte interface; src/lib/api.ts is the contract with crates/app
@@ -29,4 +31,6 @@ Rules that keep files safe, to respect in any change:
 - Data is only considered written once `WriteStream::finish` returned `Ok`.
 - `archive::delete_source` compares the folder with the manifest of the archive before it deletes anything. Once a deletion has begun, a new attempt accepts what is already gone, and nothing else.
 - Two locations can lead to the same folder. See `refuse_same_folder` in `core`.
+- A duplicate is never deleted directly: `dups` moves it inside its disk, writes in a journal before each batch of moves, and deletes it later, after comparing it byte by byte with the copy that was kept. Hashes only serve to propose.
+- After such a move, the kept copy must still open: else both paths led to one file, which is put back. `Volume::identity` finds most of these cases earlier.
 - A password never appears in an error, a log or a settings file.

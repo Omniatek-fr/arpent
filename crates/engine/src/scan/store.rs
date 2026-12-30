@@ -10,14 +10,16 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"ARPSCAN\0";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+/// Without the size of the content of the files.
+const UNSIZED: u8 = 1;
 /// Longest path accepted in the header.
 const MAX_HEADER: u64 = 1 << 20;
 
 impl ScanTree {
     pub fn save(&self, mut writer: impl Write) -> Result<()> {
         writer.write_all(MAGIC)?;
-        writer.write_all(&[VERSION])?;
+        writer.write_all(&[if self.sized { VERSION } else { UNSIZED }])?;
         let mut out = BufWriter::with_capacity(1 << 16, GzEncoder::new(writer, Compression::fast()));
         let mut buf = Vec::new();
         text(&mut buf, self.root.as_str());
@@ -40,6 +42,9 @@ impl ScanTree {
             } else {
                 buf.push(n.category as u8);
                 number(&mut buf, n.bytes);
+                if self.sized {
+                    number(&mut buf, n.size);
+                }
                 number(&mut buf, zigzag(n.modified));
             }
             if n.flags & LINKED != 0 {
@@ -63,7 +68,7 @@ impl ScanTree {
         if magic != MAGIC {
             return Err(damaged("not a saved scan"));
         }
-        if version != [VERSION] {
+        if version != [VERSION] && version != [UNSIZED] {
             return Err(Error::new(ErrorCode::Unsupported, "scan saved by another version"));
         }
         let mut input = Input {
@@ -82,6 +87,7 @@ impl ScanTree {
         tree.nodes.clear();
         tree.names.clear();
         tree.finished_at = finished_at;
+        tree.sized = version == [VERSION];
         // Folders whose children are not all read yet.
         let mut open: VecDeque<(u32, u64)> = VecDeque::new();
         input.node(&mut tree, 0, &mut open)?;
@@ -174,10 +180,12 @@ impl<R: Read> Input<R> {
             }
         } else {
             let category = self.byte()?;
+            let sized = tree.sized;
             let n = tree.node_mut(node);
             n.category = *Category::ALL.get(usize::from(category)).ok_or_else(|| damaged("invalid entry"))?;
             n.files = u32::from(kind == EntryKind::File);
             n.bytes = self.number()?;
+            n.size = if sized { self.number()? } else { n.bytes };
             n.modified = unzigzag(self.number()?);
         }
         if flags & LINKED != 0 {

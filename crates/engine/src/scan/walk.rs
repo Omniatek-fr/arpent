@@ -179,6 +179,7 @@ impl State {
         }
         n.files = 1;
         n.bytes = entry.on_disk;
+        n.size = entry.size;
         n.category = category_of(&entry.name);
         // `.ts` is TypeScript, but also what television recorders write.
         if n.category == Category::Code && entry.size > 32 << 20 && entry.name.to_ascii_lowercase().ends_with(".ts") {

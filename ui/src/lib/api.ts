@@ -6,7 +6,7 @@ export type ErrorCode =
   | 'notFound' | 'alreadyExists' | 'accessDenied' | 'authRequired' | 'badCredentials'
   | 'unreachable' | 'noSpace' | 'readOnly' | 'invalidName' | 'notEmpty' | 'intoItself'
   | 'cancelled' | 'unsupported' | 'noTrash' | 'sourceChanged' | 'partlyDeleted' | 'partlyDeletedChanged' | 'verificationFailed'
-  | 'sameFile' | 'busy' | 'updateRefused' | 'keyringUnavailable' | 'io';
+  | 'sameFile' | 'fileChanged' | 'noOtherCopy' | 'busy' | 'updateRefused' | 'keyringUnavailable' | 'io';
 
 /** Every rejected promise carries this. */
 export interface ApiError { code: ErrorCode; detail: string; path: string | null }

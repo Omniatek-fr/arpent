@@ -53,6 +53,11 @@ impl Task {
         self.0.bytes_total.store(bytes, Relaxed);
         self.0.files_total.store(files, Relaxed);
     }
+    /// For work that turned out useless.
+    pub fn lower_total(&self, bytes: u64) {
+        // Never below 0: the caller only takes away what it announced.
+        self.0.bytes_total.fetch_sub(bytes, Relaxed);
+    }
     pub fn add_bytes(&self, n: u64) {
         self.0.bytes_done.fetch_add(n, Relaxed);
     }

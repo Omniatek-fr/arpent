@@ -1,6 +1,7 @@
 //! The whole path of a user, on a throwaway Samba server.
 use super::*;
 use crate::{
+    duplicates::{DuplicateParams, PairSide, SetAsideRequest},
     jobs::JobState,
     servers::{Credentials, ServerAccess, ServerState},
 };
@@ -39,7 +40,7 @@ impl Drop for Samba {
 
 fn new_core(home: &Path) -> Arc<Core> {
     let folders = Folders { data: home.join("data"), cache: home.join("cache") };
-    Core::new(Store::open(home.join("config")), folders, |_| {}, |_| {}, |_| Ok(()))
+    Core::new(Store::open(home.join("config")), folders, |_| {}, |_| {}, || {}, |_| Ok(()))
 }
 
 fn wait(core: &Core, id: u64) -> Job {
@@ -139,6 +140,64 @@ fn from_login_to_deleted_source() {
     let core = new_core(home.path());
     assert_eq!(core.scan_info(&place).unwrap().info.bytes, bytes);
     assert_eq!(core.servers.list()[0].shares.len(), 3);
+}
+
+/// The whole way, on a share where a link followed by the server shows files twice.
+#[cfg(unix)]
+#[test]
+fn from_duplicates_to_free_space() {
+    let Some(samba) = Samba::start(14484) else { return };
+    let share = samba.0.path().join("prive");
+    let text = "a".repeat(300_000);
+    for path in ["photos/2019/a.jpg", "old/pc/photos/2019/a.jpg", "photos/b.jpg", "old/pc/photos/b.jpg", "alone/c.jpg"]
+    {
+        fs::create_dir_all(share.join(path).parent().unwrap()).unwrap();
+        fs::write(share.join(path), format!("{}{text}", path.rsplit('/').next().unwrap())).unwrap();
+    }
+    std::os::unix::fs::symlink("alone", share.join("link")).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let core = new_core(home.path());
+    let server = core.servers.add(&samba.address()).unwrap();
+    let server = core.servers.connect(&server.id, typed("essai-mdp", None)).unwrap();
+    let place = server.shares.iter().find(|s| s.label == "prive").unwrap().id.clone();
+
+    let search = || {
+        let params = DuplicateParams { places: vec![at(&place, "")], min_size: 1000, across: false };
+        let job = wait(&core, core.start_duplicates(params).unwrap());
+        assert_eq!(job.state, JobState::Done, "{job:?}");
+        assert!(job.report.unwrap().skipped.is_empty());
+        core.duplicates().unwrap()
+    };
+    let found = search();
+    assert_eq!((found.groups, found.pairs.len()), (2, 1), "{found:?}");
+    let pair = &found.pairs[0];
+    assert_eq!((pair.a.path.as_str(), pair.b.path.as_str(), pair.files), ("photos", "old/pc/photos", 2));
+    assert_eq!((pair.files_in_a, pair.files_in_b), (Some(2), Some(2)));
+
+    let request = SetAsideRequest::Pair { search: found.search, pair: pair.id, side: PairSide::B };
+    assert_eq!(core.plan_set_aside(&request).unwrap().files, 2);
+    let job = wait(&core, core.set_aside(&request).unwrap());
+    assert_eq!(job.report.map(|r| (r.files, r.skipped.len())), Some((2, 0)));
+    assert_eq!(core.duplicates().unwrap().groups, 0);
+    assert_eq!(core.set_aside(&request).unwrap_err().code, ErrorCode::NotFound);
+    let files = |path: &str| core.scan(&place).and_then(|s| read(&s.tree).lookup(&at("", path).path)).map(|t| t.files);
+    assert_eq!((files("old"), files("Arpent-duplicates"), files("")), (Some(0), Some(2), Some(6)));
+
+    let batch = core.aside_batches().remove(0);
+    assert_eq!(wait(&core, core.restore_aside(batch.id).unwrap()).state, JobState::Done);
+    assert_eq!((files("old"), files("Arpent-duplicates")), (Some(2), None));
+    assert!(share.join("old/pc/photos/2019/a.jpg").exists());
+
+    let found = search();
+    let request = SetAsideRequest::Pair { search: found.search, pair: found.pairs[0].id, side: PairSide::B };
+    wait(&core, core.set_aside(&request).unwrap());
+    fs::write(share.join("photos/b.jpg"), "changed").unwrap();
+    let batch = core.aside_batches().remove(0);
+    let job = wait(&core, core.empty_aside(batch.id.clone()).unwrap());
+    let report = job.report.unwrap();
+    assert_eq!((report.files, report.skipped[0].reason.code), (1, ErrorCode::NoOtherCopy));
+    assert!(share.join(batch.folder).join("old/pc/photos/b.jpg").exists());
+    assert!(share.join("photos/2019/a.jpg").exists() && share.join("alone/c.jpg").exists());
 }
 
 /// Two shares that lead to the same folder must not make a move delete the only copy.

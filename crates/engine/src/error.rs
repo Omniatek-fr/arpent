@@ -37,6 +37,10 @@ pub enum ErrorCode {
     VerificationFailed,
     /// The two paths lead to one and the same file: it is not a copy.
     SameFile,
+    /// Not the same any more as when duplicates were searched: left in place.
+    FileChanged,
+    /// The copy that was to be kept is gone, or its content is different: this one was left.
+    NoOtherCopy,
     /// Something else has to end first.
     Busy,
     /// A new version that does not carry the right signature: it was not installed.

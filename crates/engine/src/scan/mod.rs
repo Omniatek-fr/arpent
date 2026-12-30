@@ -1,6 +1,6 @@
 //! What takes the space: scan of a volume, folder sizes, content of a folder.
 //!
-//! [`scan()`] fills a [`ScanTree`], an arena with one 48-byte node per file and folder.
+//! [`scan()`] fills a [`ScanTree`], an arena with one 56-byte node per file and folder.
 //! Paths given to and returned by the queries are paths of the volume, even when only a
 //! folder was scanned.
 use crate::{EntryKind, Error, ErrorCode, RelPath, Result, Skipped, Task, Volume};
@@ -12,6 +12,7 @@ use std::{
 
 mod category;
 mod contents;
+mod files;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ mod walk;
 
 pub use category::{Category, category_of};
 pub use contents::{Contents, Part, Shelf};
+pub(crate) use files::Filter;
+pub use files::KnownFile;
 pub use walk::{LOCAL_THREADS, NETWORK_THREADS, default_exclusions, scan};
 
 /// How many examples of unreadable folders are kept.
@@ -30,6 +33,8 @@ const MAX_SKIPPED: usize = 100;
 struct Node {
     /// Total under a folder. 0 for the second name of a file with several names.
     bytes: u64,
+    /// Size of the content of a file, which can be more than the space it takes.
+    size: u64,
     /// `NO_DATE` if unknown, and always for a folder.
     modified: i64,
     parent: u32,
@@ -115,6 +120,8 @@ pub struct ScanTree {
     links: Vec<Link>,
     unreadable: u64,
     skipped: Vec<Skipped>,
+    /// False if it was saved before sizes were: `Node::size` is then `Node::bytes`.
+    sized: bool,
     /// Nodes that are no longer attached to the tree.
     garbage: usize,
 }
@@ -129,6 +136,7 @@ impl ScanTree {
             links: Vec::new(),
             unreadable: 0,
             skipped: Vec::new(),
+            sized: true,
             garbage: 0,
             root,
         };
@@ -146,6 +154,7 @@ impl ScanTree {
         self.names.push_str(name);
         self.nodes.push(Node {
             bytes: 0,
+            size: 0,
             modified: NO_DATE,
             parent,
             first_child: 0,

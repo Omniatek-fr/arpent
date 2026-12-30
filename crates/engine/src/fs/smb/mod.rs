@@ -307,6 +307,15 @@ impl Volume for SmbVolume {
         .map_err(|e| e.at(path))
     }
 
+    fn identity(&self, file: &RelPath) -> Result<Option<u64>> {
+        let wire = wire(file)?;
+        self.look(move |_, tree| {
+            let wire = wire.clone();
+            async move { Ok(told(id_of(&tree, &wire).await?)) }
+        })
+        .map_err(|e| e.at(file))
+    }
+
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>> {
         let wire = wire(file)?;
         let access = read_attributes().with_file_read_data(true);

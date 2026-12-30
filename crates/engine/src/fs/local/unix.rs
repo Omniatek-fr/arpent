@@ -166,6 +166,10 @@ pub fn hard_link(m: &Metadata) -> Option<(u64, u64)> {
     (m.nlink() > 1).then(|| (m.dev(), m.ino()))
 }
 
+pub fn identity(p: &Path) -> io::Result<Option<u64>> {
+    Ok(Some(fs::symlink_metadata(p)?.ino()))
+}
+
 pub fn trash_error(e: trash::Error) -> Error {
     match e {
         trash::Error::FileSystem { source, .. } => source.into(),

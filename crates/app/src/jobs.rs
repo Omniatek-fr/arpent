@@ -30,6 +30,10 @@ pub enum JobKind {
     Archive,
     DeleteSource,
     Open,
+    Duplicates,
+    SetAside,
+    RestoreAside,
+    EmptyAside,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -210,6 +214,27 @@ impl Jobs {
 
     pub fn running(&self) -> usize {
         self.slots().values().filter(|s| s.job.state == JobState::Running).count()
+    }
+
+    /// Whether one of these is running.
+    pub fn is_running(&self, kinds: &[JobKind]) -> bool {
+        self.slots().values().any(|s| s.job.state == JobState::Running && kinds.contains(&s.job.kind))
+    }
+
+    /// Waits for the end of another job, which `task` then also cancels.
+    pub fn wait(&self, id: u64, task: &Task) -> Result<()> {
+        loop {
+            match self.slots().get(&id).map(|s| (s.job.state, s.job.error.clone())) {
+                Some((JobState::Running, _)) => {}
+                Some((_, Some(e))) => return Err(e),
+                _ => return Ok(()),
+            }
+            if let Err(e) = task.check() {
+                self.cancel(id);
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     pub fn running_scan(&self, location: &str) -> Option<u64> {

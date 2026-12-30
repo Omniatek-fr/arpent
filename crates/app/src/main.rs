@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
+mod duplicates;
 mod jobs;
 mod opened;
 mod servers;
@@ -8,6 +9,9 @@ mod updates;
 
 use crate::{
     core::{Core, Folders, ListedEntry, LocatedScanInfo, TransferKind},
+    duplicates::{
+        AsideFile, DuplicateGroup, DuplicateParams, DuplicateResults, MatchedFile, SetAsidePlan, SetAsideRequest,
+    },
     jobs::Job,
     servers::{Credentials, Server},
     updates::{UpdateInfo, Updates},
@@ -15,6 +19,7 @@ use crate::{
 use arpent_engine::{
     Error, ErrorCode, Location, Result, Target,
     archive::{ArchiveFormat, ArchivePlan},
+    dups::Batch,
     ops::{Conflict, TransferCheck},
     scan::{CategoryStat, Contents, FileHit},
     settings::{Settings, Store},
@@ -151,6 +156,50 @@ fn cancel_job(core: Shared<'_>, id: u64) {
 fn dismiss_job(core: Shared<'_>, id: u64) {
     core.jobs.dismiss(id)
 }
+#[tauri::command]
+async fn start_duplicates(core: Shared<'_>, params: DuplicateParams) -> Result<u64> {
+    away(&core, move |c| c.start_duplicates(params)).await
+}
+#[tauri::command]
+async fn duplicates(core: Shared<'_>) -> Result<Option<DuplicateResults>> {
+    away(&core, |c| Ok(c.duplicates())).await
+}
+#[tauri::command]
+async fn duplicate_groups(core: Shared<'_>, search: u64, from: usize, count: usize) -> Result<Vec<DuplicateGroup>> {
+    away(&core, move |c| c.duplicate_groups(search, from, count)).await
+}
+#[tauri::command]
+async fn pair_files(core: Shared<'_>, search: u64, pair: u32, from: usize, count: usize) -> Result<Vec<MatchedFile>> {
+    away(&core, move |c| c.pair_files(search, pair, from, count)).await
+}
+#[tauri::command]
+async fn plan_set_aside(core: Shared<'_>, request: SetAsideRequest) -> Result<SetAsidePlan> {
+    away(&core, move |c| c.plan_set_aside(&request)).await
+}
+#[tauri::command]
+async fn set_aside(core: Shared<'_>, request: SetAsideRequest) -> Result<u64> {
+    away(&core, move |c| c.set_aside(&request)).await
+}
+#[tauri::command]
+fn aside_batches(core: Shared<'_>) -> Vec<Batch> {
+    core.aside_batches()
+}
+#[tauri::command]
+async fn aside_files(core: Shared<'_>, id: String, from: usize, count: usize) -> Result<Vec<AsideFile>> {
+    away(&core, move |c| c.aside_files(&id, from, count)).await
+}
+#[tauri::command]
+async fn restore_aside(core: Shared<'_>, id: String) -> Result<u64> {
+    away(&core, move |c| c.restore_aside(id)).await
+}
+#[tauri::command]
+async fn empty_aside(core: Shared<'_>, id: String) -> Result<u64> {
+    away(&core, move |c| c.empty_aside(id)).await
+}
+#[tauri::command]
+async fn forget_aside(core: Shared<'_>, id: String) -> Result<()> {
+    away(&core, move |c| c.forget_aside(&id)).await
+}
 #[derive(serde::Serialize)]
 struct About {
     version: String,
@@ -247,12 +296,14 @@ fn main() {
             let folders = Folders { data: paths.app_local_data_dir()?, cache: paths.app_cache_dir()? };
             let last_check = folders.data.join("updates.json");
             let settings = Store::open(paths.app_config_dir()?);
-            let (on_job, on_servers, opener) = (app.handle().clone(), app.handle().clone(), app.handle().clone());
+            let handle = || app.handle().clone();
+            let (on_job, on_servers, on_duplicates, opener) = (handle(), handle(), handle(), handle());
             app.manage(Core::new(
                 settings,
                 folders,
                 move |job| drop(on_job.emit("job", job)),
                 move |servers| drop(on_servers.emit("servers", servers)),
+                move || drop(on_duplicates.emit("duplicates", ())),
                 move |path| {
                     opener
                         .opener()
@@ -299,6 +350,17 @@ fn main() {
             plan_archive,
             start_archive,
             delete_archive_source,
+            start_duplicates,
+            duplicates,
+            duplicate_groups,
+            pair_files,
+            plan_set_aside,
+            set_aside,
+            aside_batches,
+            aside_files,
+            restore_aside,
+            empty_aside,
+            forget_aside,
             jobs,
             cancel_job,
             dismiss_job,
