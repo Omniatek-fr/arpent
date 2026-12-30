@@ -1,8 +1,9 @@
 <script lang="ts">
-  import type { Skipped } from '../lib/api';
+  import type { ErrorCode, Skipped } from '../lib/api';
   import { i18n } from '../lib/i18n/index.svelte';
   import { shown } from '../lib/paths';
-  let { items }: { items: Skipped[] } = $props();
+  /** `texts`: for the errors that mean something else in this operation. */
+  let { items, texts = {} }: { items: Skipped[]; texts?: Partial<Record<ErrorCode, string>> } = $props();
   const LIMIT = 200;
 </script>
 
@@ -10,7 +11,7 @@
   {#each items.slice(0, LIMIT) as item, i (i)}
     <li>
       <span class="name">{shown(item.path)}</span>
-      <span class="muted">{i18n.t.errors[item.reason.code]}</span>
+      <span class="muted">{texts[item.reason.code] ?? i18n.t.errors[item.reason.code]}</span>
       <details><summary>{i18n.t.details}</summary><code>{item.reason.code}: {shown(item.reason.detail)}</code></details>
     </li>
   {/each}

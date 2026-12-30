@@ -1,4 +1,6 @@
-import type { ApiError, Job, Location, ScanInfo, Server, Settings, Skipped, Target, TransferCheck, UpdateInfo } from '../api';
+import type {
+  ApiError, AsideBatch, Job, JobKind, Location, ScanInfo, Server, SetAsidePlan, SetAsideRequest, Settings, Skipped, Target, TransferCheck, UpdateInfo,
+} from '../api';
 import { api, toApiError } from '../backend';
 import { i18n } from '../i18n/index.svelte';
 import { shown } from '../paths';
@@ -13,7 +15,7 @@ export interface Item {
   addressable: boolean;
 }
 
-export type HelpSection = 'start' | 'cabinet' | 'safety' | 'keys' | 'about';
+export type HelpSection = 'start' | 'cabinet' | 'duplicates' | 'safety' | 'keys' | 'about';
 export type Dialog =
   | { kind: 'login'; server: Server; then?: () => void }
   | { kind: 'addServer' }
@@ -26,9 +28,12 @@ export type Dialog =
   | { kind: 'transfer'; operation: 'copy' | 'move'; sources: Item[]; destination: Target; check: TransferCheck; done?: () => void }
   | { kind: 'compress'; item: Item }
   | { kind: 'source'; job: Job }
-  | { kind: 'skipped'; items: Skipped[] };
+  /** `keep`: the folder that stays, for a pair. */
+  | { kind: 'setAside'; request: SetAsideRequest; plan: SetAsidePlan; keep: string | null }
+  | { kind: 'emptyAside'; batch: AsideBatch }
+  | { kind: 'skipped'; items: Skipped[]; job?: JobKind };
 
-export type View = { screen: 'storage' } | { screen: 'explorer'; location: string; path: string };
+export type View = { screen: 'storage' } | { screen: 'duplicates' } | { screen: 'explorer'; location: string; path: string };
 
 export interface Notice { id: number; text: string; error: ApiError | null }
 interface Rate { at: number; bytes: number; files: number; perSecond: number; filesPerSecond: number }
@@ -75,8 +80,8 @@ class App {
   locations = $derived([...this.locals, ...this.servers.flatMap((s) => s.shares)]);
   running = $derived(this.jobs.filter((j) => j.state === 'running'));
 
-  /** Called when a job changed files, with its last state. */
-  afterJob: (job: Job) => void = () => {};
+  /** Called when a job that may have changed files or scans ends, with its last state. */
+  afterJob: ((job: Job) => void)[] = [];
   /** Servers already tried without asking, so that a refusal is not repeated. */
   #tried = new Set<string>();
   #nextNotice = 1;
@@ -123,8 +128,8 @@ class App {
   // --- Navigation ---
   go(view: View) {
     const now = this.view;
-    if (view.screen === now.screen && (view.screen === 'storage' || (now.screen === 'explorer' && view.location === now.location && view.path === now.path)))
-      return;
+    if (view.screen !== 'explorer' ? view.screen === now.screen
+      : now.screen === 'explorer' && view.location === now.location && view.path === now.path) return;
     this.notices = [];
     this.#history = [...this.#history.slice(0, this.#position + 1), view];
     this.#position++;
@@ -224,8 +229,10 @@ class App {
       return;
     }
     if (job.kind === 'scan') void this.readScan(job.location);
+    // A search scans first the places that never were.
+    else if (job.kind === 'duplicates') for (const l of this.locations) { if (!this.scans[l.id]) void this.readScan(l.id); }
     else void this.refreshSpaces();
-    this.afterJob(job);
+    for (const f of this.afterJob) f(job);
   }
   #rate(job: Job, restart: boolean) {
     const at = performance.now() / 1000;

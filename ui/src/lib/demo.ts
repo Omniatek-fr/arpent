@@ -3,9 +3,12 @@
 // ?keyring=off: no system keyring. ?deletion=stop: the first deletion of a source stops
 // half-way. ?slow: the content of a folder takes a while to come. ?links=stop: no link opens.
 // ?update=direct, password, page or offline: a new version, and how it can be installed.
+// ?duplicates=stop: the first search fails half-way. ?duplicates=unplugged: the files set
+// aside are out of reach.
 import type {
-  Api, ApiError, ArchiveReport, Category, CategoryStat, Conflict, Entry, EntryKind, ErrorCode, FileHit, Job, JobKind,
-  Location, OpReport, Part, ScanInfo, Server, Settings, Shelf, Skipped, Space, Target,
+  Api, ApiError, ArchiveReport, AsideBatch, Category, CategoryStat, Conflict, Copy, DuplicateGroup, DuplicatePair, DuplicateParams,
+  Entry, EntryKind, ErrorCode, FileHit, Job, JobKind, Location, OpReport, Part, ScanInfo, Server, SetAsideRequest, Settings, Shelf,
+  Skipped, Space, Target,
 } from './api';
 import { isWithin, join, nameOf, parentOf } from './paths';
 
@@ -34,6 +37,8 @@ interface Node {
   children: Map<string, Node> | null;
   total: number; files: number;
   hidden?: boolean; unreadable?: boolean; addressable?: boolean;
+  /** Files with the same number have the same content. */
+  content?: number;
 }
 
 const file = (name: string, size: number, daysAgo = between(3, 1500)): Node => ({
@@ -74,8 +79,13 @@ const photos = () =>
     file('.thumbnails.db', 210 * MB),
   ]);
 
+const photosToPrint = () => {
+  const { children } = find('local:/mnt/data', 'Photos/2019/2019-03 Coast');
+  return dir('Photos to print', [...children!.values()].slice(0, 24).map((n) => cloneNode(n)), 60);
+};
+
 function buildSystem(): Node {
-  return dir('', [
+  const root = dir('', [
     dir('Applications', ['Editor', 'Browser', 'Office', 'Maps', 'Player', 'Drawing'].map((n) =>
       dir(n, [
         file(`${n.toLowerCase()}.exe`, between(40, 260) * MB),
@@ -84,7 +94,7 @@ function buildSystem(): Node {
       ]))),
     dir('Users', [
       dir('camille', [
-        dir('Desktop', [file('notes.txt', 4200), file('budget 2025.xlsx', 86_000), file('floor plan.pdf', 3.4 * MB)]),
+        dir('Desktop', [photosToPrint(), file('notes.txt', 4200), file('budget 2025.xlsx', 86_000), file('floor plan.pdf', 3.4 * MB)]),
         dir('Documents', [
           dir('Invoices', series(64, (i) => `invoice-${2021 + (i % 5)}-${two((i % 12) + 1)}-${two(i)}.pdf`, 60_000, 900_000)),
           ...series(28, (i) => `report ${two(i + 1)}.docx`, 40_000, 5 * MB),
@@ -101,6 +111,20 @@ function buildSystem(): Node {
     dir('System', series(180, (i) => `component-${two(i + 1)}.dll`, 1 * MB, 180 * MB)),
     file('swapfile.sys', 16 * GB, 1),
   ]);
+  const add = (path: string, ...nodes: Node[]) => addTo(root, path, nodes);
+  const get = (path: string) => under(root, path);
+  add('Users/camille/Downloads', cloneNode(get('Users/camille/Downloads/linux-desktop-24.04.iso'), 'linux-desktop-24.04 (1).iso'),
+    cloneNode(get('Users/camille/Downloads/concert.mkv'), 'concert (1).mkv'));
+  add('Applications', cloneNode(get('Applications/Office'), 'Office (previous)'));
+  return root;
+}
+/** Adds items to a tree under construction. */
+function addTo(root: Node, path: string, nodes: Node[]) {
+  for (const n of nodes) under(root, path).children!.set(n.name, n);
+  for (let p = path; ; p = parentOf(p)) {
+    measure(under(root, p));
+    if (!p) return;
+  }
 }
 
 // Two names that are not valid Unicode may look the same.
@@ -142,7 +166,13 @@ function buildData(): Node {
     { ...file('latest', 0), kind: 'symlink' },
   ]);
   for (const [key, node] of unreadableNames()) root.children!.set(key, node);
-  measure(root);
+  // The pictures of a former computer, most of which were sorted since.
+  addTo(root, 'Disk images', [dir('laptop-2023 pictures', [
+    ...['2019', '2020'].map((year) => cloneNode(under(root, `Photos/${year}`))),
+    dir('Unsorted', Array.from({ length: 45 }, (_, i) => file(`DSC_${1200 + i}.jpg`, (5 + (i % 7)) * MB, 1200 + i)), 900),
+  ], 700)]);
+  const coast = 'Photos/2022/2022-03 Coast';
+  addTo(root, coast, ['IMG_4000.raw', 'IMG_4001.raw', 'IMG_4002.raw'].map((n) => cloneNode(under(root, `${coast}/${n}`), n.replace('.', ' (2).'))));
   return root;
 }
 
@@ -163,7 +193,9 @@ function buildMedia(): Node {
 }
 
 function buildBackups(): Node {
+  const films = [...find('smb:192.0.2.10/Media', 'Films').children!.values()].slice(10, 22);
   return dir('', [
+    dir('Films to sort', films.map((n) => cloneNode(n)), 300),
     dir('Desktop', series(18, (i) => `desktop-full-${two(i + 1)}.vbk`, 60 * GB, 140 * GB)),
     dir('Laptop', series(26, (i) => `laptop-${two(i + 1)}.zip`, 12 * GB, 40 * GB)),
     dir('Phones', series(12, (i) => `phone-${two(i + 1)}.tar.gz`, 4 * GB, 22 * GB)),
@@ -172,7 +204,7 @@ function buildBackups(): Node {
 }
 
 const buildFamily = () =>
-  dir('', [photos(), dir('Documents', series(210, (i) => `document-${two(i + 1)}.pdf`, 90_000, 14 * MB))]);
+  dir('', [cloneNode(find('local:/mnt/data', 'Photos')), dir('Documents', series(210, (i) => `document-${two(i + 1)}.pdf`, 90_000, 14 * MB))]);
 const buildPrivate = () => dir('', [dir('Letters', series(32, (i) => `letter-${two(i + 1)}.odt`, 20_000, 400_000))]);
 const buildWork = () =>
   dir('', [
@@ -247,8 +279,9 @@ const need = (id: string): Location => {
   if (server?.access === 'guest' && !l.space) throw fail('accessDenied', 'STATUS_ACCESS_DENIED (0xC0000022)');
   return l;
 };
-const find = (location: string, path: string): Node => {
-  let node = tree(location);
+const find = (location: string, path: string): Node => under(tree(location), path);
+const under = (root: Node, path: string): Node => {
+  let node = root;
   for (const name of path.split('/').filter(Boolean)) {
     const next = node.children?.get(name);
     if (!next) throw fail('notFound', 'No such file or directory (os error 2)', path);
@@ -283,9 +316,11 @@ const freeName = (siblings: Map<string, Node>, name: string) => {
   for (let i = 2; siblings.has(candidate); i++) candidate = `${stem} (${i})${ext}`;
   return candidate;
 };
-const cloneNode = (n: Node, name = n.name): Node => ({
-  ...n, name, children: n.children && new Map([...n.children].map(([k, c]) => [k, cloneNode(c)])),
-});
+let nextContent = 1;
+const cloneNode = (n: Node, name = n.name): Node => {
+  if (n.kind === 'file') n.content ??= nextContent++;
+  return { ...n, name, children: n.children && new Map([...n.children].map(([k, c]) => [k, cloneNode(c)])) };
+};
 
 // --- Scan results ------------------------------------------------------------------
 
@@ -323,6 +358,8 @@ interface Work {
   open?: boolean;
   /** The second half reads everything back; the total of bytes counts both. */
   verify?: boolean;
+  /** Changes the progress, or stops the job with an error. */
+  step?: (job: Job, whole: number) => void;
   finish: (job: Job) => void;
 }
 function run(kind: JobKind, title: string, location: string, work: Work): number {
@@ -343,18 +380,22 @@ function run(kind: JobKind, title: string, location: string, work: Work): number
     job.progress.bytesDone = Math.round(work.bytes * (work.verify ? 2 : 1) * whole);
     job.progress.filesDone = Math.round(work.files * part);
     job.progress.current = names[Math.min(names.length - 1, Math.floor(part * names.length))] ?? '';
-    if (whole >= 1) {
-      clearInterval(timer);
-      job.finishedAt = Date.now();
-      try {
+    try {
+      work.step?.(job, whole);
+      if (whole >= 1) {
         job.state = 'done';
         work.finish(job);
-      } catch (e) {
-        job.state = 'failed';
-        job.error = e as ApiError;
       }
+    } catch (e) {
+      job.state = 'failed';
+      job.error = e as ApiError;
+    }
+    if (job.state !== 'running') {
+      clearInterval(timer);
+      job.finishedAt = Date.now();
     }
     emitJob(job);
+    if (job.kind === 'duplicates' && job.state !== 'running') emitDuplicates();
   }, 100);
   emitJob(job);
   return id;
@@ -375,6 +416,172 @@ const remove = (t: Target) => {
 const unreadableIn = (node: Node, path: string): Skipped[] =>
   [...walk(node, path)].filter(([n]) => n.unreadable)
     .map(([, p]) => ({ path: p, reason: fail('accessDenied', 'Permission denied (os error 13)', p) }));
+
+// --- Duplicates --------------------------------------------------------------------
+
+const ASIDE = 'Arpent-duplicates';
+interface Group extends DuplicateGroup { key: string }
+interface Search {
+  params: DuplicateParams; id: number; job: Job; found: Group[];
+  /** Number of each pair: it stays the same while the search goes on. */
+  pairs: Map<string, number>;
+}
+interface Aside { batch: AsideBatch; items: { path: string; size: number; keep: Copy }[] }
+let search: Search | null = null;
+let searches = 0;
+/** What was already read: a search that starts again does not read it twice. */
+const compared = new Set<string>();
+let asides: Aside[] = [];
+let stopSearch = options.get('duplicates') === 'stop';
+const onDuplicates = new Set<() => void>();
+const emitDuplicates = () => onDuplicates.forEach((f) => f());
+
+const diskOf = (id: string) => locationOf(id)?.spaceGroup ?? id;
+const gain = (g: DuplicateGroup) => g.size * (g.copies.length - 1);
+function groupsIn({ places, minSize, across }: DuplicateParams): Group[] {
+  const by = new Map<string, Group>();
+  const seen = new Set<string>();
+  // Building a disk can make copies of the files of another one.
+  for (const p of places) tree(p.location);
+  for (const { location, path: from } of places) {
+    for (const [n, path] of walk(find(location, from), from)) {
+      const at = `${location}\0${path}`;
+      if (n.content === undefined || n.size < minSize || isWithin(path, ASIDE) || seen.has(at)) continue;
+      seen.add(at);
+      const key = across ? String(n.content) : `${n.content}\0${diskOf(location)}`;
+      const group = by.get(key) ?? { id: by.size + 1, key, size: n.size, copies: [] };
+      group.copies.push({ location, path, modified: n.modified });
+      by.set(key, group);
+    }
+  }
+  return [...by.values()].filter((g) => g.copies.length > 1)
+    .map((g) => ({ ...g, copies: g.copies.sort((a, b) => a.path.length - b.path.length) }))
+    .sort((a, b) => gain(b) - gain(a));
+}
+
+interface FoundPair extends DuplicatePair { matches: [Group, number, number][] }
+/** The highest folders below which the paths are the same. */
+function pairsOf({ found, pairs: ids, params }: Search): FoundPair[] {
+  const by = new Map<string, FoundPair>();
+  for (const g of found) {
+    g.copies.forEach((a, i) => g.copies.slice(i + 1).forEach((b, k) => {
+      let [x, y] = [parentOf(a.path), parentOf(b.path)];
+      const same = a.location === b.location && x === y;
+      if (same && i) return;
+      if (nameOf(a.path) === nameOf(b.path)) while (x && y && nameOf(x) === nameOf(y)) [x, y] = [parentOf(x), parentOf(y)];
+      const [one, two] = [{ location: a.location, path: x }, { location: b.location, path: y }];
+      const swap = `${two.location}\0${two.path}` < `${one.location}\0${one.path}`;
+      const [first, second] = swap ? [two, one] : [one, two];
+      const key = [first.location, first.path, second.location, second.path].join('\0');
+      if (!ids.has(key)) ids.set(key, ids.size + 1);
+      const pair = by.get(key) ?? {
+        id: ids.get(key)!, a: first, b: second, files: 0, bytes: 0, filesInA: null, filesInB: null, matches: [],
+        program: [first, second].some((s) => /^(Applications|System)(\/|$)/.test(s.path)),
+        acrossDisks: diskOf(first.location) !== diskOf(second.location),
+      };
+      pair.files++;
+      pair.bytes += g.size;
+      pair.matches.push(swap ? [g, i + 1 + k, i] : [g, i, i + 1 + k]);
+      by.set(key, pair);
+    }));
+  }
+  const count = ({ location, path }: Target) =>
+    [...walk(find(location, path), path)].filter(([n]) => n.kind === 'file' && n.size >= params.minSize).length;
+  const sorted = [...by.values()].sort((a, b) => b.bytes - a.bytes);
+  for (const p of sorted) [p.filesInA, p.filesInB] = [count(p.a), count(p.b)];
+  return sorted;
+}
+const current = (id: number): Search => {
+  if (!search || search.id !== id) throw fail('notFound', `search ${id} is no longer the current one`);
+  return search;
+};
+const pairIn = (s: Search, id: number): FoundPair => {
+  const pair = pairsOf(s).find((p) => p.id === id);
+  if (!pair) throw fail('notFound', `no pair ${id}`);
+  return pair;
+};
+const plain = ({ id, size, copies }: Group): DuplicateGroup => ({ id, size, copies });
+/** The copies that go, each with one that stays. */
+function movesOf(request: SetAsideRequest) {
+  const s = current(request.search);
+  const going = new Map<Group, Set<number>>();
+  const add = (g: Group, i: number) => going.set(g, (going.get(g) ?? new Set()).add(i));
+  let pairs: DuplicatePair[];
+  if ('pair' in request) {
+    const pair = pairIn(s, request.pair);
+    for (const [g, a, b] of pair.matches) add(g, request.side === 'a' ? a : b);
+    pairs = [pair];
+  } else {
+    for (const { id, remove } of request.groups) for (const i of remove) add(s.found.find((g) => g.id === id)!, i);
+    pairs = pairsOf(s).filter((p) => p.matches.some(([g, a, b]) => going.get(g)?.has(a) || going.get(g)?.has(b)));
+  }
+  let kept = 0;
+  const moves = [...going].flatMap(([g, indexes]) => {
+    if (indexes.size === g.copies.length) kept += Number(indexes.delete(0));
+    const keep = g.copies.find((_, i) => !indexes.has(i))!;
+    return [...indexes].map((i) => ({ group: g, copy: g.copies[i]!, keep, size: g.size }));
+  });
+  return { moves, kept, program: pairs.some((p) => p.program), acrossDisks: pairs.some((p) => p.acrossDisks) };
+}
+const refuseBusy = () => {
+  const job = [...jobs.values()].find((j) => j.state === 'running' && ['duplicates', 'setAside', 'restoreAside', 'emptyAside'].includes(j.kind));
+  if (job) throw fail('busy', `job ${job.id} is running`);
+};
+const put = (location: string, path: string, node: Node) => {
+  let at = tree(location);
+  for (const name of parentOf(path).split('/').filter(Boolean)) {
+    if (!at.children!.has(name)) at.children!.set(name, dir(name, [], 0));
+    at = at.children!.get(name)!;
+  }
+  at.children!.set(nameOf(path), node);
+  settle(location, parentOf(path));
+};
+const exists = ({ location, path }: Target) => {
+  try {
+    return !!find(location, path);
+  } catch {
+    return false;
+  }
+};
+const asideOf = (id: string, reach = true): Aside => {
+  const aside = asides.find((a) => a.batch.id === id);
+  if (!aside) throw fail('notFound', `no batch ${id}`);
+  const { location, folder } = aside.batch;
+  if (reach && (options.get('duplicates') === 'unplugged' || !exists({ location, path: folder }))) throw fail('notFound', 'No such file or directory (os error 2)', folder);
+  return aside;
+};
+/** Ends an operation on files set aside: those that `take` refuses stay in the batch. */
+function runAside(kind: 'restoreAside' | 'emptyAside', id: string, take: (item: Aside['items'][number], location: string, from: string) => void): number {
+  refuseBusy();
+  const aside = asideOf(id);
+  const { location, folder, files, bytes } = aside.batch;
+  return run(kind, nameOf(folder), location, {
+    files, bytes, seconds: 1.2, names: aside.items.map((i) => i.path),
+    finish: (job) => {
+      const report: OpReport = { files: 0, bytes: 0, skipped: [], unmeasured: false };
+      const left = aside.items.filter((item) => {
+        try {
+          take(item, location, join(folder, item.path));
+          report.files++;
+          report.bytes += item.size;
+          return false;
+        } catch (e) {
+          report.skipped.push({ path: item.path, reason: e as ApiError });
+          return true;
+        }
+      });
+      if (left.length) {
+        aside.items = left;
+        Object.assign(aside.batch, { files: left.length, bytes: left.reduce((a, i) => a + i.size, 0) });
+      } else {
+        asides = asides.filter((a) => a !== aside);
+        remove({ location, path: folder });
+        if (!find(location, ASIDE).children!.size) remove({ location, path: ASIDE });
+      }
+      job.report = report;
+    },
+  });
+}
 
 let interrupt = options.get('deletion') === 'stop';
 let stopUpdate = false;
@@ -658,6 +865,151 @@ export const demoApi: Api = {
     });
   },
 
+  async startDuplicates(params) {
+    refuseBusy();
+    for (const p of params.places) need(p.location);
+    const all = groupsIn(params);
+    const found = all.filter((g) => compared.has(g.key));
+    const fresh = all.filter((g) => !compared.has(g.key));
+    const toScan = [...new Set(params.places.map((p) => p.location))].filter((id) => !scannedAt.has(id));
+    const files = fresh.reduce((a, g) => a + g.copies.length, 0);
+    const bytes = fresh.reduce((a, g) => a + g.copies.length * g.size, 0);
+    const scanTime = toScan.length * 1.5;
+    const seconds = scanTime + 1 + (all.length ? (6 * fresh.length) / all.length : 0);
+    const roots = toScan.map(tree);
+    let shown = 0;
+    const id = run('duplicates', params.places.map((p) => nameOf(p.path) || need(p.location).label).join(', '), params.places[0]!.location, {
+      bytes, files, seconds, open: scanTime > 0,
+      step: (job, whole) => {
+        const time = whole * seconds;
+        if (time < scanTime) {
+          const part = time / scanTime;
+          const all = roots.reduce((a, r) => ({ files: a.files + r.files, bytes: a.bytes + r.total }), { files: 0, bytes: 0 });
+          job.progress = { bytesDone: Math.round(all.bytes * part), bytesTotal: 0, filesDone: Math.round(all.files * part), filesTotal: 0, current: '' };
+          return;
+        }
+        for (const l of toScan) scannedAt.set(l, scannedAt.get(l) ?? Date.now());
+        const part = (time - scanTime) / (seconds - scanTime);
+        const upTo = Math.floor(fresh.length * part);
+        for (const g of fresh.slice(shown, upTo)) {
+          compared.add(g.key);
+          found.push(g);
+        }
+        job.progress = {
+          bytesDone: Math.round(bytes * part), bytesTotal: bytes, filesDone: Math.round(files * part), filesTotal: files,
+          current: fresh[Math.min(upTo, fresh.length - 1)]?.copies[0]!.path ?? '',
+        };
+        if (stopSearch && part > 0.5) {
+          stopSearch = false;
+          throw fail('unreachable', 'STATUS_CONNECTION_RESET');
+        }
+        if (upTo > shown) emitDuplicates();
+        shown = upTo;
+      },
+      finish: (job) => {
+        const skipped = params.places.flatMap((p) => unreadableIn(find(p.location, p.path), p.path));
+        job.report = { files: found.reduce((a, g) => a + g.copies.length, 0), bytes: found.reduce((a, g) => a + gain(g), 0), skipped, unmeasured: false };
+      },
+    });
+    search = { params: copyOf(params), id: ++searches, job: jobs.get(id)!, found, pairs: new Map() };
+    emitDuplicates();
+    return id;
+  },
+  async duplicates() {
+    if (!search) return null;
+    const { params, id, job, found } = search;
+    found.sort((a, b) => gain(b) - gain(a));
+    const pairs = pairsOf(search);
+    return copyOf({
+      params, search: id, job: job.id, state: job.state === 'running' ? 'running' : job.state === 'done' ? 'complete' : 'stopped',
+      groups: found.length, files: found.reduce((a, g) => a + g.copies.length, 0), excess: found.reduce((a, g) => a + gain(g), 0),
+      pairs: pairs.slice(0, 500).map(({ matches: _, ...p }) => p), morePairs: Math.max(0, pairs.length - 500),
+      top: found.slice(0, 200).map(plain),
+    });
+  },
+  async duplicateGroups(id, from, count) {
+    await wait(120);
+    return copyOf(current(id).found.slice(from, from + count).map(plain));
+  },
+  async pairFiles(id, pair, from, count) {
+    await wait(120);
+    return copyOf(pairIn(current(id), pair).matches.slice(from, from + count)
+      .map(([g, a, b]) => ({ group: g.id, size: g.size, a: g.copies[a]!, b: g.copies[b]! })));
+  },
+  async planSetAside(request) {
+    await wait(200);
+    const { moves, ...plan } = movesOf(request);
+    return { files: moves.length, bytes: moves.reduce((a, m) => a + m.size, 0), ...plan };
+  },
+  async setAside(request) {
+    refuseBusy();
+    const { moves } = movesOf(request);
+    if (!moves.length) throw fail('unsupported', 'nothing to set aside');
+    for (const id of new Set(moves.map((m) => m.copy.location))) writable(id);
+    const s = search!;
+    const bytes = moves.reduce((a, m) => a + m.size, 0);
+    return run('setAside', nameOf(moves[0]!.copy.path) + (moves.length > 1 ? ` (+${moves.length - 1})` : ''), moves[0]!.copy.location, {
+      bytes, files: moves.length, seconds: 1.2, names: moves.map((m) => m.copy.path),
+      finish: (job) => {
+        const at = Date.now();
+        const report: OpReport = { files: 0, bytes: 0, skipped: [], unmeasured: false };
+        const made = new Map<string, Aside>();
+        for (const { group, copy, keep, size } of moves) {
+          group.copies = group.copies.filter((c) => c !== copy);
+          const missing = [copy, keep].find((c) => !exists(c));
+          if (missing) {
+            report.skipped.push({ path: copy.path, reason: fail(missing === copy ? 'notFound' : 'noOtherCopy', 'No such file or directory (os error 2)', missing.path) });
+            continue;
+          }
+          let aside = made.get(copy.location);
+          if (!aside) {
+            const day = new Date(at).toISOString().slice(0, 19).replace('T', ' ').replaceAll(':', '.');
+            aside = { batch: { id: `${at}-${made.size}`, location: copy.location, folder: `${ASIDE}/${day}`, at, files: 0, bytes: 0 }, items: [] };
+            made.set(copy.location, aside);
+          }
+          put(copy.location, join(aside.batch.folder, copy.path), remove(copy));
+          aside.items.push({ path: copy.path, size, keep });
+          aside.batch.files++;
+          aside.batch.bytes += size;
+          report.files++;
+          report.bytes += size;
+        }
+        asides = [...made.values(), ...asides];
+        s.found = s.found.filter((g) => g.copies.length > 1);
+        s.id = ++searches;
+        job.report = report;
+        emitDuplicates();
+      },
+    });
+  },
+  async asideBatches() {
+    return copyOf(asides.map((a) => a.batch));
+  },
+  async asideFiles(id, from, count) {
+    await wait(100);
+    return asideOf(id, false).items.slice(from, from + count).map(({ path, size }) => ({ path, size }));
+  },
+  async restoreAside(id) {
+    return runAside('restoreAside', id, ({ path }, location, from) => {
+      if (exists({ location, path })) throw fail('alreadyExists', 'File exists (os error 17)', path);
+      put(location, path, remove({ location, path: from }));
+    });
+  },
+  async emptyAside(id) {
+    return runAside('emptyAside', id, ({ size, keep }, location, from) => {
+      if (!exists(keep)) throw fail('noOtherCopy', 'No such file or directory (os error 2)', keep.path);
+      remove({ location, path: from });
+      spend(location, -size);
+    });
+  },
+  async forgetAside(id) {
+    asides = asides.filter((a) => a.batch.id !== id);
+  },
+  onDuplicates(callback) {
+    onDuplicates.add(callback);
+    return () => onDuplicates.delete(callback);
+  },
+
   async jobs() {
     return copyOf([...jobs.values()]);
   },
@@ -666,6 +1018,7 @@ export const demoApi: Api = {
     if (job?.state !== 'running') return;
     Object.assign(job, { state: 'cancelled', finishedAt: Date.now(), error: fail('cancelled', 'cancelled') });
     emitJob(job);
+    if (job.kind === 'duplicates') emitDuplicates();
   },
   async dismissJob(id) {
     jobs.delete(id);

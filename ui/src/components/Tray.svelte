@@ -7,8 +7,10 @@
   import { allowed, describe, paste } from '../lib/state/actions.svelte';
   import { app } from '../lib/state/app.svelte';
   import { explorer } from '../lib/state/explorer.svelte';
+  import { pace, portion } from '../lib/state/progress';
   import ErrorText from './ErrorText.svelte';
   import Icon from './Icon.svelte';
+  import Meter from './Meter.svelte';
 
   const t = $derived(i18n.t);
   let open = $state(true);
@@ -27,34 +29,19 @@
   const jobs = $derived([...app.jobs].reverse());
   const first = $derived(app.running[0]);
 
-  const part = (j: Job): number | null => (j.progress.bytesTotal ? Math.min(1, j.progress.bytesDone / j.progress.bytesTotal) : j.progress.filesTotal ? Math.min(1, j.progress.filesDone / j.progress.filesTotal) : null);
   const heading = (j: Job) => (j.phase === 'verifying' && j.state === 'running' ? t.verifying : t.jobRunning[j.kind]);
-  function pace(j: Job): string {
-    const rate = app.rates[j.id];
-    const { bytesDone, bytesTotal, filesDone } = j.progress;
-    const out = [
-      // The bytes of an archive are counted twice, written then read back: a share is clearer.
-      j.kind === 'archive' && bytesTotal ? i18n.percent(bytesDone / bytesTotal)
-        : bytesTotal ? `${i18n.bytes(bytesDone)} / ${i18n.bytes(bytesTotal)}`
-          : t.scanProgress(i18n.number(filesDone), i18n.bytes(bytesDone)),
-    ];
-    // The size read by a scan is not a throughput: folders are listed, files are not read.
-    if (rate && j.kind !== 'scan' && rate.perSecond > 0) {
-      out.push(t.perSecond(i18n.bytes(rate.perSecond)));
-      if (bytesTotal) out.push(t.remaining(i18n.duration((bytesTotal - bytesDone) / rate.perSecond)));
-    }
-    return out.join(', ');
-  }
   function outcome(j: Job): string {
-    if (j.state === 'cancelled') return t.cancelled;
+    if (j.state === 'cancelled') return j.kind === 'duplicates' ? t.dup.paused : t.cancelled;
     if (j.archive) return t.doneArchive(i18n.bytes(j.archive.sourceBytes), i18n.bytes(j.archive.archiveBytes));
     if (!j.report || j.report.unmeasured) return t.done;
     const files = i18n.number(j.report.files);
+    if (j.kind === 'duplicates') return t.dup.doneSearch(files, i18n.bytes(j.report.bytes));
     return j.kind === 'scan' ? t.doneScan(files, i18n.bytes(j.report.bytes)) : t.doneOp(files, j.report.files === 1, i18n.bytes(j.report.bytes));
   }
-  /** Some errors mean something else for a whole archive than for one file. */
+  /** Some errors mean something else for a whole operation than for one file. */
   function reason(j: Job): string | undefined {
     if (j.kind === 'archive' && j.error?.code === 'verificationFailed') return t.archiveDiffers;
+    if ((j.kind === 'restoreAside' || j.kind === 'emptyAside') && j.error?.code === 'notFound') return t.dup.missing;
     if (j.kind !== 'deleteSource') return undefined;
     return j.error?.code === 'sourceChanged' ? t.sourceDiffers : j.error?.code === 'verificationFailed' ? t.archiveAltered : undefined;
   }
@@ -65,7 +52,7 @@
   {#if open && jobs.length}
     <ul>
       {#each jobs as j (j.id)}
-        {const p = $derived(part(j))}
+        {const p = $derived(portion(j))}
         <li>
           <div class="what">
             <span class="kind">{heading(j)}</span>
@@ -73,9 +60,7 @@
           </div>
           <div class="how">
             {#if j.state === 'running'}
-              <div class={['meter', { unknown: p === null }]} role="progressbar" aria-label="{heading(j)}, {shown(j.title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={p === null ? undefined : Math.round(p * 100)}>
-                <div style:width={p === null ? '100%' : `${p * 100}%`}></div>
-              </div>
+              <Meter value={p} label="{heading(j)}, {shown(j.title)}" />
               <div class="line muted"><span>{pace(j)}</span><span class="cut name current">{shown(nameOf(j.progress.current))}</span></div>
             {:else if j.state === 'failed' && j.error}
               <div class="failed"><Icon name="warning" size={14} /><ErrorText error={j.error} text={reason(j)} /></div>
@@ -84,8 +69,11 @@
                 <Icon name={j.state === 'done' ? 'check' : 'close'} size={14} />
                 <span>{outcome(j)}</span>
                 {#if skipped(j).length}
-                  <span>{t.skippedCount(skipped(j).length)}</span>
-                  <button class="link" onclick={() => app.open({ kind: 'skipped', items: skipped(j) })}>{t.view}</button>
+                  <span>{j.kind === 'duplicates' ? t.dup.unreadable(i18n.number(skipped(j).length), skipped(j).length === 1) : t.skippedCount(skipped(j).length)}</span>
+                  <button class="link" onclick={() => app.open({ kind: 'skipped', items: skipped(j), job: j.kind })}>{t.view}</button>
+                {/if}
+                {#if j.kind === 'duplicates' && app.view.screen !== 'duplicates'}
+                  <button class="link" onclick={() => app.go({ screen: 'duplicates' })}>{t.dup.showResults}</button>
                 {/if}
                 {#if j.archive}
                   {const a = $derived(j.archive)}
@@ -98,7 +86,7 @@
             {/if}
           </div>
           {#if j.state === 'running'}
-            <button class="btn small" onclick={() => app.attempt(() => api.cancelJob(j.id))} aria-label="{t.stop}: {shown(j.title)}">{t.cancel}</button>
+            <button class="btn small" onclick={() => app.attempt(() => api.cancelJob(j.id))} aria-label="{j.kind === 'duplicates' ? t.dup.pause : t.stop}: {shown(j.title)}">{j.kind === 'duplicates' ? t.dup.pause : t.cancel}</button>
           {:else}
             <button class="tool" title={t.dismiss} aria-label="{t.dismiss}: {shown(j.title)}" onclick={() => app.dismissJob(j.id)}><Icon name="close" size={12} /></button>
           {/if}
@@ -120,7 +108,7 @@
       <button class="link all" onclick={() => jobs.filter((j) => j.state !== 'running').forEach((j) => app.dismissJob(j.id))}>{t.dismissAll}</button>
     {/if}
     <button class="tool toggle" aria-expanded={open} disabled={!jobs.length} title={open ? t.jobsHide : t.jobsShow} onclick={() => (open = !open)}>
-      {#if first && !open && part(first) !== null}<span class="mini"><span style:width="{part(first)! * 100}%"></span></span>{/if}
+      {#if first && !open && portion(first) !== null}<span class="mini"><span style:width="{portion(first)! * 100}%"></span></span>{/if}
       <span aria-live="polite">{app.running.length ? t.jobsRunning(app.running.length) : jobs.length ? t.jobsDone(jobs.length) : t.jobsIdle}</span>
       {#if jobs.length}<span class={['twist', { open }]}><Icon name="down" size={12} /></span>{/if}
     </button>
@@ -136,11 +124,9 @@
   .kind { font-size: 12px; color: var(--ink-2); }
   .what .name { font-weight: 600; }
   .how { min-width: 0; }
-  .meter { height: 6px; margin-bottom: 4px; background: var(--line); overflow: hidden; }
-  .meter div { height: 100%; background: var(--accent); }
-  .unknown div { background: repeating-linear-gradient(90deg, var(--accent) 0 12px, transparent 12px 24px); background-size: 24px 100%; animation: slide 900ms linear infinite; }
-  @keyframes slide { to { background-position: 24px 0; } }
+  .how :global(.meter) { margin-bottom: 4px; }
   .line { display: flex; align-items: center; gap: 12px; white-space: nowrap; min-width: 0; }
+  .line:not(.muted) { flex-wrap: wrap; gap: 0 12px; }
   .line :global(svg) { color: var(--ink-2); margin-right: -4px; }
   .line.muted { font-size: 12px; }
   .current { flex: 1; }

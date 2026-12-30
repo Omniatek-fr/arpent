@@ -1,5 +1,6 @@
 import type { Category, ErrorCode, JobKind } from '../api';
 
+type AsideKind = 'setAside' | 'restoreAside' | 'emptyAside';
 const s = (n: number, one: string, many: string) => (n < 2 ? one : many);
 
 const errors: Record<ErrorCode, string> = {
@@ -21,6 +22,9 @@ const errors: Record<ErrorCode, string> = {
   partlyDeleted: "Une partie du dossier source a été supprimée. Tout ce qui a été supprimé est dans l’archive. Vous pouvez relancer la suppression.",
   partlyDeletedChanged: "Une partie du dossier source a été supprimée, et elle est entière dans l’archive. Dans ce qui reste, un élément est nouveau ou a changé\u00a0: le détail technique le nomme. Déplacez-le ailleurs, puis relancez la suppression.",
   verificationFailed: "La copie diffère de la source. La source a été gardée.",
+  sameFile: 'Ces deux chemins mènent à un seul et même fichier. Il est resté en place.',
+  fileChanged: 'Ce fichier a changé depuis la recherche des doublons. Il est resté en place.',
+  noOtherCopy: 'L’exemplaire à garder n’est plus là, ou son contenu est différent. Ce fichier est resté où il est.',
   busy: "Une autre opération doit se terminer d’abord.",
   updateRefused: "Le fichier téléchargé ne porte pas la signature d’Omniatek. Il n’a pas été installé.",
   keyringUnavailable: "Le trousseau du système n’est pas disponible. Le mot de passe est gardé jusqu’à la fermeture d’Arpent.",
@@ -33,6 +37,7 @@ const categories: Record<Category, string> = {
 const jobRunning: Record<JobKind, string> = {
   scan: 'Analyse', copy: 'Copie', move: 'Déplacement', delete: 'Suppression',
   archive: "Création de l’archive", deleteSource: 'Suppression du dossier source', open: 'Ouverture',
+  duplicates: 'Recherche de doublons', setAside: 'Mise de côté', restoreAside: 'Remise en place', emptyAside: 'Suppression des fichiers mis de côté',
 };
 
 export const fr = {
@@ -327,12 +332,134 @@ export const fr = {
   newFolderIn: (name: string) => `Nouveau dossier dans ${name}`,
   pasteInto: (name: string) => `Coller dans ${name}`,
 
+  // Files present several times.
+  dup: {
+    title: 'Doublons',
+    here: 'Chercher les doublons ici',
+    intro: 'Arpent cherche les fichiers présents plusieurs fois. Vous choisissez ensuite les copies à mettre de côté.',
+    where: 'Où chercher',
+    neverScanned: 'Jamais analysé\u00a0: la recherche commence par une analyse.',
+    noPlace: 'Choisissez au moins un emplacement.',
+    minSize: 'Taille minimale des fichiers',
+    andMore: (size: string) => `${size} et plus`,
+    across: 'Comparer aussi entre disques différents',
+    acrossOff: 'Sans cette option, Arpent compare les fichiers à l’intérieur de chaque disque.',
+    acrossNeeds: 'Choisissez des emplacements sur plusieurs disques pour utiliser cette option.',
+    acrossWarning: 'Attention, ces copies sont peut-être votre sauvegarde.',
+    acrossWarningMore: 'Une copie gardée sur un autre disque vous protège d’une panne. Vérifiez le rôle de chaque disque avant de mettre des fichiers de côté.',
+    start: 'Chercher les doublons',
+    newSearch: 'Nouvelle recherche',
+    toResults: 'Revenir aux résultats',
+    replaces: 'La nouvelle recherche remplace les résultats affichés.',
+
+    searching: 'Recherche en cours',
+    pause: 'Pause',
+    pauseHint: 'Vous pouvez faire une pause à tout moment. Rien n’est perdu\u00a0: la recherche reprendra au même point.',
+    paused: 'Recherche en pause',
+    pausedHint: 'Rien n’est perdu\u00a0: la recherche reprend au même point. Les résultats ci-dessous sont incomplets.',
+    resume: 'Reprendre',
+    failed: 'La recherche s’est arrêtée',
+    unreadable: (n: string, one: boolean) => `${n} ${one ? 'fichier n’a pas pu être lu' : 'fichiers n’ont pas pu être lus'}`,
+    changed: 'Les résultats ont changé. Ils viennent d’être relus\u00a0: vérifiez votre choix.',
+    showResults: 'Voir les doublons',
+    doneSearch: (files: string, size: string) => `Terminée\u00a0: ${files} fichiers en plusieurs exemplaires, ${size} à gagner`,
+
+    canFree: 'Place à gagner',
+    filesSeveral: 'Fichiers en plusieurs exemplaires',
+    inside: 'dans chaque disque',
+    between: 'entre disques aussi',
+    views: 'Affichage des doublons',
+    byFolders: 'Par dossiers',
+    byFiles: 'Par fichiers',
+    none: 'Aucun doublon trouvé.',
+    noneYet: 'Aucun doublon trouvé pour le moment.',
+    noneHint: 'Vous pouvez choisir une taille minimale plus petite ou d’autres emplacements.',
+    inCommon: (n: string, one: boolean) => `${n} ${one ? 'fichier' : 'fichiers'} en commun`,
+    extra: (n: string, one: boolean) => `${n} ${one ? 'copie' : 'copies'} en trop`,
+    toGain: (size: string) => `${size} à gagner`,
+    cover: (n: string, one: boolean, total: string, from: string, to: string) => `${n} des ${total} fichiers de ${from} ${one ? 'est' : 'sont'} dans ${to}`,
+    coverAll: (from: string, to: string) => `Tous les fichiers de ${from} sont dans ${to}`,
+    sideBySide: 'Copies côte à côte dans ce dossier',
+    program: 'Programme',
+    otherDisk: 'Disques différents',
+    morePairs: (n: string, one: boolean) => `et ${n} ${one ? 'autre paire' : 'autres paires'} avec moins de place à gagner`,
+
+    keepWhich: 'Quel dossier gardez-vous\u202f?',
+    keep: (side: string) => `Garder ${side}`,
+    keepHint: (n: string, one: boolean, other: string) => one ? `Le fichier en commun de ${other} sera mis de côté.` : `Les ${n} fichiers en commun de ${other} seront mis de côté.`,
+    keepReadOnly: (other: string) => `Impossible\u00a0: ${other} est en lecture seule.`,
+    keepOne: 'Arpent garde un exemplaire de chaque fichier dans ce dossier, et met les autres de côté.',
+    chooseFirst: 'Choisissez le dossier à garder.',
+    pauseFirst: 'Mettez d’abord la recherche en pause.',
+    waitFirst: 'Une autre opération sur les doublons est en cours.',
+    readOnly: 'Cet emplacement est en lecture seule\u00a0: ses copies restent en place.',
+    setAside: 'Mettre de côté…',
+    goesAside: 'mis de côté',
+    stays: 'reste',
+    showFolder: (name: string) => `Ouvrir le dossier ${name}`,
+    showFile: (name: string) => `Montrer ${name} dans son dossier`,
+    shownOf: (n: string, total: string) => `${n} sur ${total}`,
+    showMore: 'Afficher la suite',
+    reading: 'Lecture…',
+
+    copies: (n: string) => `${n} exemplaires`,
+    each: (size: string) => `${size} chacun`,
+    lastCopy: 'Dernier exemplaire\u00a0: il reste en place.',
+    checkedCount: (n: string, one: boolean, size: string) => `${n} ${one ? 'fichier coché' : 'fichiers cochés'}, ${size}`,
+    checkedNone: 'Cochez les copies à mettre de côté.',
+    uncheck: 'Tout décocher',
+
+    planning: 'Comptage des fichiers…',
+    askTitle: (n: string, one: boolean) => (one ? 'Mettre ce fichier de côté\u202f?' : `Mettre ${n} fichiers de côté\u202f?`),
+    askNone: 'Aucun fichier à mettre de côté',
+    askSize: (n: string, one: boolean, size: string) => `${n} ${one ? 'fichier' : 'fichiers'}, ${size}`,
+    askKeep: 'Dossier gardé',
+    askKept: (n: string, one: boolean) => one ? 'Un fichier reste en place, car ce serait le dernier exemplaire.' : `${n} fichiers restent en place, car ce seraient les derniers exemplaires.`,
+    askProgram: 'Un de ces dossiers contient un programme.',
+    askProgramMore: 'Un programme peut avoir besoin de chacun de ses fichiers, même s’ils existent ailleurs.',
+    askAcross: 'Ces copies sont sur des disques différents.',
+    askAcrossMore: 'C’est peut-être votre sauvegarde. Quand vous aurez vidé les fichiers mis de côté, une panne de l’autre disque pourrait vous les faire perdre.',
+    askExplain: (folder: string) => `Les fichiers vont dans le dossier ${folder} du même disque. La place est libérée quand vous videz ce dossier\u00a0; jusque-là, vous pouvez tout remettre.`,
+    askGo: 'Mettre de côté',
+
+    aside: 'Mis de côté',
+    asideHint: 'Ces fichiers occupent encore leur disque. Videz un lot pour libérer la place, ou remettez tout à l’endroit d’origine.',
+    asideFiles: 'Fichiers',
+    asideShow: (when: string) => `Fichiers mis de côté le ${when}`,
+    restore: 'Tout remettre',
+    empty: 'Vider…',
+    moreBatches: (n: string, one: boolean) => `Afficher ${n} ${one ? 'autre lot' : 'autres lots'}`,
+    fewerBatches: 'Afficher moins de lots',
+    missing: 'Le dossier est introuvable\u00a0: le disque est débranché, ou le dossier a été supprimé.',
+    missingHint: 'Rebranchez le disque et recommencez. Vous pouvez aussi retirer ce lot de la liste, sans toucher aux fichiers.',
+    forget: 'Retirer de la liste',
+    emptyTitle: (n: string, one: boolean) => (one ? 'Supprimer définitivement ce fichier\u202f?' : `Supprimer définitivement ${n} fichiers\u202f?`),
+    emptyBody: 'Vous ne pourrez pas récupérer ces fichiers.',
+    emptyCheck: 'Arpent compare d’abord chaque fichier, en entier, à l’exemplaire gardé. Si cet exemplaire manque ou diffère, le fichier reste dans le dossier.',
+    emptyGo: 'Supprimer définitivement',
+
+    // Why an item was left, when the usual text would say something else.
+    skipped: {
+      setAside: {
+        notFound: 'Ce fichier n’est plus là. Rien n’a été déplacé.',
+      },
+      restoreAside: {
+        alreadyExists: 'Un élément du même nom est maintenant à l’endroit d’origine. Il n’a pas été remplacé, et ce fichier reste de côté.',
+        notFound: 'Ce fichier n’est plus dans le dossier des fichiers mis de côté.',
+      },
+      emptyAside: {
+        notFound: 'Ce fichier n’est plus dans le dossier des fichiers mis de côté.',
+      },
+    } as Record<AsideKind, Partial<Record<ErrorCode, string>>>,
+  },
+
   // Help and the maker of Arpent.
   help: {
     title: 'Aide',
     sections: 'Rubriques',
     start: 'Premiers pas',
     cabinet: 'Lire l’armoire',
+    duplicates: 'Trouver les doublons',
     safety: 'Vos fichiers sont protégés',
     keys: 'Raccourcis clavier',
     about: 'À propos',
@@ -379,6 +506,16 @@ export const fr = {
       tree: { title: 'Liste ou arborescence', text: 'Un bouton de la barre d’outils change la partie gauche. En liste, un dossier s’ouvre à la place du précédent. En arborescence, il se déplie sous sa ligne.' },
       fresh: { title: 'Fraîcheur', text: 'Les tailles viennent de la dernière analyse. Arpent la met à jour après ses propres opérations. Si d’autres programmes ont modifié le disque, refaites l’analyse.' },
     },
+
+    duplicatesIntro: 'La page «\u00a0Doublons\u00a0» trouve les fichiers présents plusieurs fois, puis vous aide à libérer la place qu’ils prennent.',
+    duplicatesFacts: [
+      { title: 'Chercher', text: 'Choisissez un ou plusieurs emplacements et une taille minimale. Le menu d’un dossier propose aussi «\u00a0Chercher les doublons ici\u00a0». Arpent compare le contenu entier des fichiers\u00a0: deux doublons sont identiques, quels que soient leurs noms.' },
+      { title: 'Faire une pause', text: 'Une longue recherche peut s’arrêter et reprendre plus tard. Arpent ne relit pas les fichiers déjà comparés.' },
+      { title: 'Choisir', text: 'La vue par dossiers montre les paires de dossiers qui ont des fichiers en commun\u00a0: vous dites lequel garder. La vue par fichiers permet de cocher chaque copie. Arpent laisse toujours au moins un exemplaire en place.' },
+      { title: 'Mettre de côté', text: 'Les copies choisies vont dans le dossier «\u00a0Arpent-duplicates\u00a0» du même disque. «\u00a0Tout remettre\u00a0» les replace à l’endroit d’origine.' },
+      { title: 'Vider', text: 'C’est le moment où la place est libérée. La suppression est définitive. Chaque fichier est d’abord comparé en entier à l’exemplaire gardé\u00a0; si celui-ci manque ou diffère, le fichier reste.' },
+      { title: 'Plusieurs disques', text: 'Par défaut, Arpent compare les fichiers à l’intérieur de chaque disque. Une copie sur un autre disque est peut-être votre sauvegarde\u00a0: activez cette comparaison seulement si vous connaissez le rôle de chaque disque.' },
+    ],
 
     files: 'Fichiers',
     passwords: 'Mots de passe et vie privée',

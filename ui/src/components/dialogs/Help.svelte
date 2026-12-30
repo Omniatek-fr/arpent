@@ -14,7 +14,7 @@
   const t = $derived(i18n.t);
   const h = $derived(t.help);
 
-  const SECTIONS: HelpSection[] = ['start', 'cabinet', 'safety', 'keys', 'about'];
+  const SECTIONS: HelpSection[] = ['start', 'cabinet', 'duplicates', 'safety', 'keys', 'about'];
   let current = $state(untrack(() => section));
   let list: HTMLElement;
   let version = $state('');
@@ -176,6 +176,10 @@
             </figure>
             {@render factList(facts)}
           </div>
+        {:else if current === 'duplicates'}
+          <h3>{h.duplicates}</h3>
+          <p>{h.duplicatesIntro}</p>
+          {@render factList(h.duplicatesFacts)}
         {:else if current === 'safety'}
           <h3>{h.safety}</h3>
           <h4 class="part">{h.files}</h4>

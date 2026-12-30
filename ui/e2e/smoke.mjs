@@ -1,5 +1,5 @@
 // Drives the built interface with the demonstration engine: sign-in, the cabinet, the tree,
-// then the archive flow with both answers. Needs Playwright (local, or global through NODE_PATH).
+// the archive flow with both answers, then the duplicates. Needs Playwright (local, or global through NODE_PATH).
 // Usage: npm run build && npm run smoke
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -199,6 +199,56 @@ try {
     await dialog.getByRole('alert').getByText('Source code: The system could not open this.').waitFor();
     await page.keyboard.press('Escape');
   }
+
+  // Duplicates: from the menu of a disk, with a pause; the pair opened during the search
+  // stays open while results come in.
+  await page.goto(url);
+  const main = page.getByRole('main');
+  const button = (name) => main.getByRole('button', { name, exact: true });
+  await place('Data').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Find duplicates here' }).click();
+  assert.equal(await main.getByRole('checkbox', { name: /^Data/ }).isChecked(), true);
+  await button('Find duplicates').click();
+  const pair = main.getByRole('button', { name: /laptop-2023 pictures/, expanded: false }).first();
+  await pair.click();
+  await main.getByText('Pause the search first.').waitFor();
+  await button('Pause').click();
+  await button('Resume').click();
+  await main.getByText('Search in progress').waitFor();
+  await button('Pause').waitFor({ state: 'detached' });
+  await main.getByText(/^100 of \d/).waitFor();
+  // Nothing is chosen in advance.
+  assert.equal(await main.getByRole('radio', { checked: true }).count(), 0);
+  assert.equal(await button('Set aside…').isDisabled(), true);
+  await main.getByRole('radio', { name: /^Keep B/ }).click();
+  await button('Set aside…').click();
+  const asked = await dialog.getByRole('heading').innerText();
+  await dialog.getByText('Folder kept: Data / Photos').waitFor();
+  await dialog.getByRole('button', { name: 'Set aside' }).click();
+  await main.getByRole('heading', { name: 'Set aside' }).waitFor();
+  const [, moved] = asked.match(/^Set (\d+) files aside\?$/);
+  assert.equal(await main.getByText(new RegExp(`^${moved} files, `)).count(), 2);
+  await pair.waitFor({ state: 'detached' });
+  await button('Put everything back').click();
+  await main.getByRole('heading', { name: 'Set aside' }).waitFor({ state: 'detached' });
+
+  // By files: the last copy cannot be checked. What was read before the pause and since
+  // is not read again.
+  await button('New search').click();
+  await button('Find duplicates').click();
+  await main.getByRole('tab', { name: 'By files' }).click();
+  await button('Pause').waitFor({ state: 'detached' });
+  const boxes = main.locator('.group').first().getByRole('checkbox');
+  assert.equal(await main.getByRole('checkbox', { checked: true }).count(), 0);
+  await boxes.first().click();
+  assert.equal(await boxes.last().isDisabled(), true);
+  await main.getByText(/^1 file checked/).waitFor();
+  await button('Set aside…').click();
+  await dialog.getByRole('button', { name: 'Set aside' }).click();
+  await button('Empty…').click();
+  await dialog.getByText('Permanently delete this file?').waitFor();
+  await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+  await button('Empty…').waitFor({ state: 'detached' });
 
   assert.deepEqual(problems, []);
   console.log('smoke: ok');

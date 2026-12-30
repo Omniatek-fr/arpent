@@ -19,3 +19,23 @@ class Menu {
   }
 }
 export const menu = new Menu();
+
+/** Gives an element a menu of its own, for the right button and for the keys that open it. */
+export const withMenu = (entries: () => MenuEntry[]) => (node: HTMLElement) => {
+  const pointer = (e: MouseEvent) => {
+    e.preventDefault();
+    if (!menu.current) menu.open(e.clientX, e.clientY, entries());
+  };
+  const keys = (e: KeyboardEvent) => {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    // The menu of the open folder does not open as well.
+    e.preventDefault();
+    menu.under(e.target as HTMLElement, entries());
+  };
+  node.addEventListener('contextmenu', pointer);
+  node.addEventListener('keydown', keys);
+  return () => {
+    node.removeEventListener('contextmenu', pointer);
+    node.removeEventListener('keydown', keys);
+  };
+};

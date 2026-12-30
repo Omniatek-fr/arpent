@@ -7,7 +7,8 @@
   import { openLocation } from '../lib/state/actions.svelte';
   import { app } from '../lib/state/app.svelte';
   import { drag } from '../lib/state/drag.svelte';
-  import { menu, type MenuEntry } from '../lib/state/menu.svelte';
+  import { locationMenu } from '../lib/state/duplicates.svelte';
+  import { menu, withMenu, type MenuEntry } from '../lib/state/menu.svelte';
   import ErrorText from './ErrorText.svelte';
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
@@ -43,7 +44,7 @@
   {const scan = $derived(app.scans[l.id])}
   {const same = $derived(twin(l, among))}
   {const scanning = $derived(app.scanJob(l.id))}
-  <li class={['place', { off, drop: drag.over(l.id) }]} data-drop={l.id}>
+  <li class={['place', { off, drop: drag.over(l.id) }]} data-drop={l.id} {@attach withMenu(() => locationMenu(l))}>
     <Icon name={l.kind === 'removable' ? 'usb' : l.kind === 'fixed' ? 'disk' : 'share'} />
     <div class="who">
       <button class="open cut name" onclick={() => openLocation(l.id)}>{shown(l.label)}</button>

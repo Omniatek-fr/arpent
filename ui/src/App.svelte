@@ -1,5 +1,6 @@
 <script lang="ts">
   import ContextMenu from './components/ContextMenu.svelte';
+  import Duplicates from './components/Duplicates.svelte';
   import DragGhost from './components/DragGhost.svelte';
   import Explorer from './components/Explorer.svelte';
   import Notices from './components/Notices.svelte';
@@ -9,18 +10,22 @@
   import AddServer from './components/dialogs/AddServer.svelte';
   import Compress from './components/dialogs/Compress.svelte';
   import Delete from './components/dialogs/Delete.svelte';
+  import EmptyAside from './components/dialogs/EmptyAside.svelte';
   import Forget from './components/dialogs/Forget.svelte';
   import Help from './components/dialogs/Help.svelte';
   import Quit from './components/dialogs/Quit.svelte';
   import Update from './components/dialogs/Update.svelte';
   import Login from './components/dialogs/Login.svelte';
+  import SetAside from './components/dialogs/SetAside.svelte';
   import SettingsDialog from './components/dialogs/Settings.svelte';
   import SkippedItems from './components/dialogs/SkippedItems.svelte';
   import Source from './components/dialogs/Source.svelte';
   import Transfer from './components/dialogs/Transfer.svelte';
   import { i18n } from './lib/i18n/index.svelte';
   import { app } from './lib/state/app.svelte';
+  import { duplicates } from './lib/state/duplicates.svelte';
 
+  duplicates.start();
   void app.start();
 
   $effect(() => {
@@ -56,7 +61,7 @@
   <div class="main">
     <Sidebar />
     <main>
-      {#if app.view.screen === 'storage'}<Overview />{:else}<Explorer location={app.view.location} path={app.view.path} />{/if}
+      {#if app.view.screen === 'storage'}<Overview />{:else if app.view.screen === 'duplicates'}<Duplicates />{:else}<Explorer location={app.view.location} path={app.view.path} />{/if}
     </main>
     <Notices />
   </div>
@@ -79,7 +84,9 @@
     {:else if d.kind === 'transfer'}<Transfer operation={d.operation} sources={d.sources} destination={d.destination} check={d.check} done={d.done} />
     {:else if d.kind === 'compress'}<Compress item={d.item} />
     {:else if d.kind === 'source'}<Source job={d.job} />
-    {:else}<SkippedItems items={d.items} />{/if}
+    {:else if d.kind === 'setAside'}<SetAside request={d.request} plan={d.plan} keep={d.keep} />
+    {:else if d.kind === 'emptyAside'}<EmptyAside batch={d.batch} />
+    {:else}<SkippedItems items={d.items} job={d.job} />{/if}
   {/key}
 {/if}
 
