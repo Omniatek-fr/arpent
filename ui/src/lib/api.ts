@@ -143,11 +143,17 @@ export interface DuplicatePair {
   id: number; a: Side; b: Side; files: number; bytes: number;
   /** Files of the size searched for under each folder, to say "3,200 of 3,450". `null`: not known. */
   filesInA: number | null; filesInB: number | null;
+  /** All files under each folder, those that the search left out too (too small, several names,
+   * only in the cloud, in a trash). */
+  allInA: number | null; allInB: number | null;
+  /** Lines that `pairFiles` gives, in all. More than `files` if a side has several copies of a
+   * file. If `a` and `b` are the same folder, `files` counts every copy that would go. */
+  rows: number;
   /** One of the folders looks like an installed program: it may need each of its files. */
   program: boolean;
   acrossDisks: boolean;
 }
-/** `copies`: the first 100 of `count`. */
+/** `copies`: the first 100 of `count`. The others stay in place. */
 export interface DuplicateGroup { id: number; size: number; count: number; copies: Copy[] }
 export interface DuplicateResults {
   params: DuplicateParams;
@@ -163,6 +169,11 @@ export interface DuplicateResults {
   excess: number;
   /** Most bytes first, at most 500. */
   pairs: DuplicatePair[]; morePairs: number;
+  /** Groups that have too many copies to be shown as pairs: only in the list of files. */
+  unpaired: number;
+  /** Files left out because they have the same number on their disk as a file of another
+   * location: one file seen by two ways, or a disk cloned from the other. */
+  sameFile: number;
   /** Groups most to gain first, at most 200: the rest with `duplicateGroups`. */
   top: DuplicateGroup[];
 }
@@ -233,6 +244,8 @@ export interface Api {
   startDuplicates(params: DuplicateParams): Promise<number>;
   /** `null` before the first search. The event `duplicates` tells that it changed. */
   duplicates(): Promise<DuplicateResults | null>;
+  /** Every list is cut at 1000 items a call. This one can be shorter than asked before the end,
+   * when the groups have many copies; it is empty only at the end. */
   duplicateGroups(search: number, from: number, count: number): Promise<DuplicateGroup[]>;
   pairFiles(search: number, pair: number, from: number, count: number): Promise<MatchedFile[]>;
   planSetAside(request: SetAsideRequest): Promise<SetAsidePlan>;
