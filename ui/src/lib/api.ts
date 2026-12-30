@@ -55,12 +55,22 @@ export interface ScanInfo {
 }
 export type Category =
   | 'video' | 'image' | 'audio' | 'document' | 'archive' | 'diskImage' | 'code' | 'program' | 'other';
-export interface Tile {
-  x: number; y: number; w: number; h: number; depth: number;
-  name: string; path: string; kind: EntryKind; size: number; category: Category;
-  /** Several small items drawn as one. */
+/** An item drawn in the cabinet. */
+export interface Part {
+  /** Empty for grouped items, whose `path` is the folder that holds them. */
+  name: string; path: string; kind: EntryKind; size: number;
+  /** For a folder, what takes the most space in it. */
+  category: Category;
   grouped: boolean;
 }
+export interface Shelf extends Part {
+  /** Files under a folder; number of items of a grouped shelf. */
+  files: number;
+  /** What a folder holds directly, biggest first, the smallest ones grouped. */
+  parts: Part[];
+}
+/** One level of a folder, biggest first. At most 1000 shelves, then a grouped one. */
+export interface Contents { bytes: number; files: number; shelves: Shelf[] }
 export interface FileHit { path: string; size: number; modified: number | null; category: Category }
 export interface CategoryStat { category: Category; bytes: number; files: number }
 
@@ -112,7 +122,13 @@ export interface Job {
 export interface Settings {
   language: 'auto' | 'fr' | 'en'; theme: 'auto' | 'light' | 'dark';
   showHidden: boolean; discovery: boolean;
+  /** Folders open in place, below their row, instead of replacing the list. */
+  tree: boolean;
 }
+
+export interface About { version: string }
+/** `components`: the licences of the software that Arpent is built with. */
+export type Link = 'omniatek' | 'source' | 'issues' | 'components';
 
 export interface Api {
   localLocations(): Promise<Location[]>;
@@ -136,7 +152,8 @@ export interface Api {
 
   startScan(location: string): Promise<number>;
   scanInfo(location: string): Promise<ScanInfo | null>;
-  treemap(target: Target, width: number, height: number): Promise<Tile[]>;
+  /** Rejects with `notFound` when the folder is not in the scan. */
+  contents(target: Target): Promise<Contents>;
   topFiles(target: Target, count: number): Promise<FileHit[]>;
   categories(target: Target): Promise<CategoryStat[]>;
 
@@ -153,6 +170,9 @@ export interface Api {
   jobs(): Promise<Job[]>;
   cancelJob(id: number): Promise<void>;
   dismissJob(id: number): Promise<void>;
+
+  about(): Promise<About>;
+  openLink(link: Link): Promise<void>;
 
   settings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;

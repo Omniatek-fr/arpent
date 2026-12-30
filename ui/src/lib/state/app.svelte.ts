@@ -38,7 +38,7 @@ class App {
   jobs = $state.raw<Job[]>([]);
   rates = $state.raw<Record<number, Rate>>({});
   scans = $state.raw<Record<string, ScanInfo | null>>({});
-  settings = $state.raw<Settings>({ language: 'auto', theme: 'auto', showHidden: false, discovery: true });
+  settings = $state.raw<Settings>({ language: 'auto', theme: 'auto', showHidden: false, discovery: true, tree: false });
   ready = $state(false);
   discovering = $state(false);
 

@@ -12,7 +12,7 @@ use arpent_engine::{
     locations,
     ops::{self, Conflict, DeleteMode, TransferCheck},
     path::check_new_name,
-    scan::{self, CategoryStat, FileHit, ScanInfo, ScanTree, Tile},
+    scan::{self, CategoryStat, Contents, FileHit, ScanInfo, ScanTree},
     settings::Store,
 };
 use serde::{Deserialize, Serialize};
@@ -331,8 +331,9 @@ impl Core {
         Some(LocatedScanInfo { location: location.to_owned(), info })
     }
 
-    pub fn treemap(&self, target: &Target, width: f64, height: f64) -> Result<Vec<Tile>> {
-        self.with_tree(target, |t| t.treemap(&target.path, width, height))
+    pub fn contents(&self, target: &Target) -> Result<Contents> {
+        self.with_tree(target, |t| t.contents(&target.path))?
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "not a folder").at(&target.path))
     }
     pub fn top_files(&self, target: &Target, count: usize) -> Result<Vec<FileHit>> {
         self.with_tree(target, |t| t.top_files(&target.path, count.min(1000)))

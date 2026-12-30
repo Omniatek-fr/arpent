@@ -37,13 +37,15 @@ pub struct Settings {
     pub language: Language,
     pub theme: Theme,
     pub show_hidden: bool,
+    /// Folders open in place, below their row, instead of replacing the list.
+    pub tree: bool,
     /// Look for servers on the local network.
     pub discovery: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: Language::Auto, theme: Theme::Auto, show_hidden: false, discovery: true }
+        Self { language: Language::Auto, theme: Theme::Auto, show_hidden: false, tree: false, discovery: true }
     }
 }
 
@@ -85,6 +87,7 @@ impl Stored {
                 language: take(&mut object, "language").unwrap_or(default.language),
                 theme: take(&mut object, "theme").unwrap_or(default.theme),
                 show_hidden: take(&mut object, "showHidden").unwrap_or(default.show_hidden),
+                tree: take(&mut object, "tree").unwrap_or(default.tree),
                 discovery: take(&mut object, "discovery").unwrap_or(default.discovery),
             },
             servers: servers.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect(),

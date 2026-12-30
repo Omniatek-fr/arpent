@@ -4,7 +4,7 @@
 // half-way.
 import type {
   Api, ApiError, ArchiveReport, Category, CategoryStat, Conflict, Entry, EntryKind, ErrorCode, FileHit, Job, JobKind,
-  Location, OpReport, ScanInfo, Server, Settings, Skipped, Space, Target, Tile,
+  Location, OpReport, Part, ScanInfo, Server, Settings, Shelf, Skipped, Space, Target,
 } from './api';
 import { isWithin, join, nameOf, parentOf } from './paths';
 
@@ -303,63 +303,6 @@ const walk = function* (node: Node, path: string): Generator<[Node, string]> {
   }
 };
 
-/** Squarified layout (Bruls, Huizing, van Wijk). */
-function squarify(sizes: number[], x: number, y: number, w: number, h: number): [number, number, number, number][] {
-  const out: [number, number, number, number][] = [];
-  let rest = sizes.reduce((a, b) => a + b, 0);
-  let i = 0;
-  while (i < sizes.length && w > 0 && h > 0 && rest > 0) {
-    const side = Math.min(w, h);
-    const scale = (w * h) / rest;
-    let sum = 0;
-    let worst = Infinity;
-    let end = i;
-    while (end < sizes.length) {
-      const next = sum + sizes[end]!;
-      const thick = (next * scale) / side;
-      const ratio = Math.max((sizes[i]! * scale) / thick ** 2, thick ** 2 / (sizes[end]! * scale));
-      if (ratio > worst) break;
-      worst = ratio;
-      sum = next;
-      end++;
-    }
-    const thick = (sum * scale) / side;
-    let offset = 0;
-    for (; i < end; i++) {
-      const length = (sizes[i]! * scale) / thick;
-      out.push(w >= h ? [x, y + offset, thick, length] : [x + offset, y, length, thick]);
-      offset += length;
-    }
-    if (w >= h) (x += thick), (w -= thick);
-    else (y += thick), (h -= thick);
-    rest -= sum;
-  }
-  return out;
-}
-
-function layout(node: Node, path: string, x: number, y: number, w: number, h: number, depth: number, out: Tile[]) {
-  const items = [...(node.children?.values() ?? [])].filter((c) => c.total > 0).sort((a, b) => b.total - a.total);
-  const total = items.reduce((a, c) => a + c.total, 0);
-  if (!total) return;
-  const minArea = 14;
-  let keep = items.findIndex((c) => (c.total / total) * w * h < minArea);
-  if (keep < 0) keep = items.length;
-  const small = items.slice(keep).reduce((a, c) => a + c.total, 0);
-  const sizes = items.slice(0, keep).map((c) => c.total);
-  if (small) sizes.push(small);
-  squarify(sizes, x, y, w, h).forEach(([tx, ty, tw, th], i) => {
-    const c = items[i];
-    if (i >= keep || !c) {
-      out.push({ x: tx, y: ty, w: tw, h: th, depth, name: '', path, kind: 'other', size: small, category: 'other', grouped: true });
-      return;
-    }
-    const p = join(path, c.name);
-    out.push({ x: tx, y: ty, w: tw, h: th, depth, name: c.name, path: p, kind: c.kind, size: c.total, category: categoryOf(c.name), grouped: false });
-    if (c.children && tw > 26 && th > 32) layout(c, p, tx + 2, ty + 17, tw - 4, th - 19, depth + 1, out);
-    else if (c.children && tw > 8 && th > 8) layout(c, p, tx + 1, ty + 1, tw - 2, th - 2, depth + 1, out);
-  });
-}
-
 const scanned = (id: string) => {
   if (!scannedAt.has(id)) throw fail('notFound', 'no scan for this location');
 };
@@ -433,7 +376,7 @@ const unreadableIn = (node: Node, path: string): Skipped[] =>
     .map(([, p]) => ({ path: p, reason: fail('accessDenied', 'Permission denied (os error 13)', p) }));
 
 let interrupt = options.get('deletion') === 'stop';
-let settings: Settings = { language: 'auto', theme: 'auto', showHidden: false, discovery: true };
+let settings: Settings = { language: 'auto', theme: 'auto', showHidden: false, discovery: true, tree: false };
 try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem('arpent-demo') ?? '{}') };
 } catch { /* unusable storage: defaults */ }
@@ -548,11 +491,30 @@ export const demoApi: Api = {
     for (const [n] of walk(root, '')) if (n.children) dirs++;
     return { location: id, finishedAt: at, files: root.files, dirs, bytes: root.total, unreadable: id === 'smb:192.0.2.10/Media' ? 3 : 0 };
   },
-  async treemap({ location, path }, width, height) {
+  async contents({ location, path }) {
     scanned(location);
-    const out: Tile[] = [];
-    layout(find(location, path), path, 0, 0, width, height, 0, out);
-    return out;
+    const top = find(location, path);
+    if (!top.children) throw fail('notFound', 'not a folder', path);
+    const part = (n: Node, at: string): Part => {
+      const by = new Map<Category, number>();
+      for (const [f] of walk(n, at)) if (f.kind === 'file') by.set(categoryOf(f.name), (by.get(categoryOf(f.name)) ?? 0) + f.size);
+      const category = [...by].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'other';
+      return { name: n.name, path: join(at, n.name), kind: n.kind, size: n.total, category, grouped: false };
+    };
+    const several = (nodes: Node[], at: string): Part => ({
+      name: '', path: at, kind: 'file', size: nodes.reduce((a, n) => a + n.total, 0), category: 'other', grouped: true,
+    });
+    const biggest = (n: Node) => [...(n.children?.values() ?? [])].sort((a, b) => b.total - a.total);
+    const all = biggest(top);
+    const shelves: Shelf[] = all.slice(0, 1000).map((n) => {
+      const at = join(path, n.name);
+      const inside = biggest(n).filter((c) => c.total > 0);
+      const parts = inside.slice(0, 24).map((c) => part(c, at));
+      if (inside.length > 24) parts.push(several(inside.slice(24), at));
+      return { ...part(n, path), files: n.files, parts };
+    });
+    if (all.length > 1000) shelves.push({ ...several(all.slice(1000), path), files: all.length - 1000, parts: [] });
+    return { bytes: top.total, files: top.files, shelves };
   },
   async topFiles({ location, path }, count) {
     scanned(location);
@@ -704,6 +666,11 @@ export const demoApi: Api = {
   async dismissJob(id) {
     jobs.delete(id);
   },
+
+  async about() {
+    return { version: '0.2.0' };
+  },
+  async openLink() {},
 
   async settings() {
     return copyOf(settings);

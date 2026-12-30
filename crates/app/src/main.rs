@@ -14,7 +14,7 @@ use arpent_engine::{
     Error, ErrorCode, Location, Result, Target,
     archive::{ArchiveFormat, ArchivePlan},
     ops::{Conflict, TransferCheck},
-    scan::{CategoryStat, FileHit, Tile},
+    scan::{CategoryStat, Contents, FileHit},
     settings::{Settings, Store},
 };
 use std::sync::Arc;
@@ -91,8 +91,8 @@ async fn scan_info(core: Shared<'_>, location: String) -> Result<Option<LocatedS
     away(&core, move |c| Ok(c.scan_info(&location))).await
 }
 #[tauri::command]
-async fn treemap(core: Shared<'_>, target: Target, width: f64, height: f64) -> Result<Vec<Tile>> {
-    away(&core, move |c| c.treemap(&target, width, height)).await
+async fn contents(core: Shared<'_>, target: Target) -> Result<Contents> {
+    away(&core, move |c| c.contents(&target)).await
 }
 #[tauri::command]
 async fn top_files(core: Shared<'_>, target: Target, count: usize) -> Result<Vec<FileHit>> {
@@ -149,6 +149,43 @@ fn cancel_job(core: Shared<'_>, id: u64) {
 fn dismiss_job(core: Shared<'_>, id: u64) {
     core.jobs.dismiss(id)
 }
+#[derive(serde::Serialize)]
+struct About {
+    version: String,
+}
+
+#[tauri::command]
+fn about(app: AppHandle) -> About {
+    About { version: app.package_info().version.to_string() }
+}
+
+/// The only places that the interface can open outside: it never sends an address.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Link {
+    Omniatek,
+    Source,
+    Issues,
+    Components,
+}
+
+#[tauri::command]
+fn open_link(app: AppHandle, link: Link) -> Result<()> {
+    const SOURCE: &str = env!("CARGO_PKG_REPOSITORY");
+    let failed = |e: String| Error::new(ErrorCode::Io, e);
+    let opened = match link {
+        Link::Omniatek => app.opener().open_url("https://omniatek.fr", None::<&str>),
+        Link::Source => app.opener().open_url(SOURCE, None::<&str>),
+        Link::Issues => app.opener().open_url(format!("{SOURCE}/issues"), None::<&str>),
+        Link::Components => {
+            let file = app.path().resolve("THIRD-PARTY-LICENSES.txt", tauri::path::BaseDirectory::Resource);
+            let file = file.map_err(|e| failed(e.to_string()))?;
+            app.opener().open_path(file.to_string_lossy(), None::<&str>)
+        }
+    };
+    opened.map_err(|e| failed(e.to_string()))
+}
+
 #[tauri::command]
 fn settings(core: Shared<'_>) -> Settings {
     core.servers.settings()
@@ -224,7 +261,7 @@ fn main() {
             reveal_in_system,
             start_scan,
             scan_info,
-            treemap,
+            contents,
             top_files,
             categories,
             check_transfer,
@@ -236,6 +273,8 @@ fn main() {
             jobs,
             cancel_job,
             dismiss_job,
+            about,
+            open_link,
             settings,
             save_settings,
             quit

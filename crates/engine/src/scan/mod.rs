@@ -1,4 +1,4 @@
-//! What takes the space: scan of a volume, folder sizes, treemap.
+//! What takes the space: scan of a volume, folder sizes, content of a folder.
 //!
 //! [`scan()`] fills a [`ScanTree`], an arena with one 48-byte node per file and folder.
 //! Paths given to and returned by the queries are paths of the volume, even when only a
@@ -11,14 +11,14 @@ use std::{
 };
 
 mod category;
+mod contents;
 mod store;
 #[cfg(test)]
 mod tests;
-mod treemap;
 mod walk;
 
 pub use category::{Category, category_of};
-pub use treemap::{HEADER_HEIGHT, MAX_TILES, Tile, has_header};
+pub use contents::{Contents, Part, Shelf};
 pub use walk::{LOCAL_THREADS, NETWORK_THREADS, default_exclusions, scan};
 
 /// How many examples of unreadable folders are kept.

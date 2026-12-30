@@ -78,7 +78,7 @@ fn scanned() -> ScanTree {
 /// Everything the queries can tell, to compare two trees.
 fn content(t: &ScanTree) -> impl PartialEq + std::fmt::Debug + use<> {
     let folders = ["", "films", "films/old", "work"].map(|d| t.children(&p(d)));
-    (t.info(), folders, t.top_files(&p(""), 100), t.by_category(&p("")), t.treemap(&p(""), 800.0, 600.0))
+    (t.info(), folders, t.top_files(&p(""), 100), t.by_category(&p("")), t.contents(&p("")))
 }
 
 #[test]
@@ -174,44 +174,28 @@ fn renumbering_keeps_the_content() {
 }
 
 #[test]
-fn treemap_tiles_fit_and_are_proportional() {
-    let vol = Fake(|path: &str| {
-        let depth = if path.is_empty() { 0 } else { path.split('/').count() as u64 };
-        let mut v: Vec<_> = (1..60).map(|i| file(format!("f{i}.jpg"), i * i * i * 1_000 / (depth + 1))).collect();
-        v.extend((0..300).map(|i| file(format!("tiny{i}"), 1)));
-        if depth < 4 {
-            v.extend((0..4).map(|i| dir(format!("d{i}"))));
-        }
-        Ok(v)
+fn contents_by_size() {
+    let v = Fake(|path: &str| {
+        Ok(match path {
+            "" => {
+                let small = (0..1200).map(|i| file(format!("f{i:04}"), 10));
+                small.chain([dir("films"), dir("empty"), file("big.zip", 5000)]).collect()
+            }
+            "films" => (0..30).map(|i| file(format!("{i:02}.mkv"), 100 + i)).chain([file("notes.txt", 1)]).collect(),
+            _ => Vec::new(),
+        })
     });
-    let make = |threads| scan(&vol, &RelPath::root(), &[], threads, &Task::new()).unwrap();
-    let t = make(4);
-    let tiles = t.treemap(&p(""), 1600.0, 900.0);
-    assert!(tiles.len() > 500 && tiles.len() <= MAX_TILES, "{}", tiles.len());
-    assert_eq!(tiles, make(1).treemap(&p(""), 1600.0, 900.0), "same content, same tiles");
-    assert!(tiles.iter().any(|t| t.grouped));
-
-    let mut frames = HashMap::from([(String::new(), (0.0, 0.0, 1600.0, 900.0))]);
-    let mut siblings: HashMap<String, Vec<&Tile>> = HashMap::new();
-    for t in &tiles {
-        assert!(t.w >= 2.5 && t.h >= 2.5);
-        let parent = if t.grouped { &t.path } else { t.path.rsplit_once('/').map_or("", |s| s.0) };
-        let (x, y, w, h) = frames[parent];
-        let e = 1e-6;
-        assert!(t.x >= x - e && t.y >= y - e && t.x + t.w <= x + w + e && t.y + t.h <= y + h + e, "{t:?}");
-        let group = siblings.entry(parent.to_owned()).or_default();
-        for o in group.iter() {
-            let apart = t.x + t.w <= o.x + e || o.x + o.w <= t.x + e || t.y + t.h <= o.y + e || o.y + o.h <= t.y + e;
-            assert!(apart, "{t:?} {o:?}");
-            let (a, b) = (t.w * t.h / t.size as f64, o.w * o.h / o.size as f64);
-            assert!((a / b - 1.0).abs() < 1e-6, "{t:?} {o:?}");
-        }
-        group.push(t);
-        if !t.grouped {
-            frames.insert(t.path.clone(), (t.x, t.y, t.w, t.h));
-        }
-    }
-    assert!(t.treemap(&p(""), f64::NAN, 10.0).is_empty() && t.treemap(&p("nowhere"), 100.0, 100.0).is_empty());
+    let t = scan(&v, &p(""), &[], 2, &Task::new()).unwrap();
+    let c = t.contents(&p("")).unwrap();
+    assert_eq!((c.shelves.len(), c.bytes), (1001, t.info().bytes));
+    assert_eq!(c.shelves.iter().map(|s| s.item.size).sum::<u64>(), c.bytes);
+    let films = &c.shelves[1];
+    assert_eq!((c.shelves[0].item.name.as_str(), films.item.name.as_str()), ("big.zip", "films"));
+    assert_eq!((films.item.category, films.files, films.parts.len()), (Category::Video, 31, 25));
+    assert_eq!(films.parts.iter().map(|p| p.size).sum::<u64>(), films.item.size);
+    let rest = &c.shelves[1000];
+    assert!(rest.item.grouped && rest.files == 1203 - 1000, "{rest:?}");
+    assert!(t.contents(&p("big.zip")).is_none() && t.contents(&p("nowhere")).is_none());
 }
 
 #[test]
@@ -309,8 +293,8 @@ fn two_million_files() {
     println!("{:?}, RSS added: {} MB, names: {} MB", t.info(), rss() - before, t.names.len() >> 20);
     drop(t);
     let mut t = time("scan, 8 threads", || scan(&vol, &p(""), &[], 8, &Task::new()).unwrap());
-    println!("tiles: {}", time("treemap of the root", || t.treemap(&p(""), 1600.0, 900.0)).len());
-    println!("tiles: {}", time("treemap of 200000 files", || t.treemap(&p("flat"), 1600.0, 900.0)).len());
+    time("contents of the root", || t.contents(&p("")));
+    time("contents of 200000 files", || t.contents(&p("flat")));
     time("children of the root", || t.children(&p("")));
     time("children of 200000 files", || t.children(&p("flat")));
     time("lookup in 200000 files", || t.lookup(&p("flat/document number 00000.jpg")));

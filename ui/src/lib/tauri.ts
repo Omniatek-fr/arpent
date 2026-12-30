@@ -25,7 +25,7 @@ export const tauriApi: Api = {
 
   startScan: (location) => invoke('start_scan', { location }),
   scanInfo: (location) => invoke('scan_info', { location }),
-  treemap: (target, width, height) => invoke('treemap', { target, width, height }),
+  contents: (target) => invoke('contents', { target }),
   topFiles: (target, count) => invoke('top_files', { target, count }),
   categories: (target) => invoke('categories', { target }),
 
@@ -41,6 +41,9 @@ export const tauriApi: Api = {
   jobs: () => invoke('jobs'),
   cancelJob: (id) => invoke('cancel_job', { id }),
   dismissJob: (id) => invoke('dismiss_job', { id }),
+
+  about: () => invoke('about'),
+  openLink: (link) => invoke('open_link', { link }),
 
   settings: () => invoke('settings'),
   saveSettings: (settings) => invoke('save_settings', { settings }),
