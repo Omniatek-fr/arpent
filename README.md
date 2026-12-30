@@ -67,4 +67,4 @@ cd crates/app && cargo tauri build
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The name and the logo of Omniatek are not covered by this license. The licenses of the components are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

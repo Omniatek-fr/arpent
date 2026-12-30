@@ -55,4 +55,4 @@ L'installateur Windows n'est pas signé : SmartScreen affiche un avertissement a
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). Le nom et le logo d'Omniatek ne sont pas couverts par cette licence. Les licences des composants sont dans [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
