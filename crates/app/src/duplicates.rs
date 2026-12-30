@@ -638,14 +638,14 @@ impl Core {
 
     /// Brings the scan up to date for a folder that it may not know yet: then the first one above
     /// that it knows is read. The folder of what is aside is always read whole.
-    fn refresh_above(&self, location: &str, mut dir: RelPath, mut name: Option<String>, task: &Task) {
+    fn refresh_above(&self, location: &str, mut dir: RelPath, mut name: Option<String>, task: &Task) -> bool {
         let is_known = |d: &RelPath| self.scan(location).is_none_or(|s| read(&s.tree).names(d).is_some());
         while dir.file_name() == Some(ASIDE_FOLDER) || !is_known(&dir) {
             let Some(parent) = dir.parent() else { break };
             name = dir.file_name().map(str::to_owned);
             dir = parent;
         }
-        self.refresh(location, &dir, name.as_slice(), &task.child());
+        self.refresh(location, &dir, name.as_slice(), &task.child())
     }
 
     /// Also after a cancellation: what was done must be seen.
@@ -660,12 +660,19 @@ impl Core {
         for (location, dir) in done.changed {
             touched.entry((location, dir)).or_default();
         }
+        let mut silent = HashSet::new();
         for ((location, dir), names) in touched {
+            if silent.contains(&location) {
+                continue;
+            }
             let names: Vec<String> = names.into_iter().collect();
-            if names.is_empty() {
-                self.refresh_above(&location, dir, None, &Task::new());
+            let answers = if names.is_empty() {
+                self.refresh_above(&location, dir, None, &Task::new())
             } else {
-                self.refresh(&location, &dir, &names, &Task::new());
+                self.refresh(&location, &dir, &names, &Task::new())
+            };
+            if !answers {
+                silent.insert(location);
             }
         }
         self.refresh_spaces();

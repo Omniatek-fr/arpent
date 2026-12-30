@@ -68,9 +68,6 @@ pub(crate) struct Scan {
     dirty: AtomicBool,
 }
 
-/// In one folder, before it is read again as a whole.
-const MANY_CHANGES: usize = 500;
-
 /// A folder, and names in it.
 type Change = (RelPath, Vec<String>);
 
@@ -301,10 +298,9 @@ impl Core {
 
     pub fn start_scan(self: &Arc<Self>, location: &str) -> Result<u64> {
         let volume = self.volume(location)?;
-        let (exclude, threads) = match volume.local_path(&RelPath::root()) {
-            Some(root) => (scan::default_exclusions(&root), scan::LOCAL_THREADS),
-            None => (Vec::new(), scan::NETWORK_THREADS),
-        };
+        let is_local = volume.local_path(&RelPath::root()).is_some();
+        let (exclude, threads) =
+            (exclusions(&*volume), if is_local { scan::LOCAL_THREADS } else { scan::NETWORK_THREADS });
         let mut changes = lock(&self.changes);
         if let Some(id) = self.jobs.running_scan(location) {
             return Ok(id);
@@ -362,34 +358,37 @@ impl Core {
 
     /// Brings the scan up to date for one folder: what is gone, what is new, and the items
     /// called `touched`, which are read again. Without effect on a location never scanned.
-    pub(crate) fn refresh(&self, location: &str, dir: &RelPath, touched: &[String], task: &Task) {
+    /// False if the storage does not answer.
+    pub(crate) fn refresh(&self, location: &str, dir: &RelPath, touched: &[String], task: &Task) -> bool {
         self.note_change(location, dir, touched.to_vec());
-        let Some(scan) = self.scan(location) else { return };
+        let Some(scan) = self.scan(location) else { return true };
         let result = (|| {
             let volume = self.volume(location)?;
-            let Some(known) = read(&scan.tree).names(dir) else { return Ok(()) };
-            let entries = volume.list(dir)?;
-            let present: HashSet<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-            let gone: Vec<&String> = known.keys().filter(|name| !present.contains(name.as_str())).collect();
-            let touched: HashSet<&str> = touched.iter().map(String::as_str).collect();
-            let is_stale = |e: &&Entry| {
-                touched.contains(e.name.as_str())
-                    || e.kind != EntryKind::Dir && known.get(&e.name).is_none_or(|bytes| *bytes != e.on_disk)
-            };
-            let stale: Vec<&Entry> = entries.iter().filter(|e| e.addressable).filter(is_stale).collect();
-            // Each change goes through the whole folder: for many of them, reading it again is
-            // much faster.
-            if gone.len() + stale.len() > MANY_CHANGES {
-                let exclude = read(&scan.tree).exclusions().to_vec();
-                let sub = scan::scan(&*volume, dir, &exclude, scan::NETWORK_THREADS, task)?;
-                return write(&scan.tree).insert_subtree(sub);
+            // Unknown, or on another disk.
+            if !read(&scan.tree).is_read(dir) {
+                return Ok(());
             }
-            for name in gone {
+            let entries = volume.list(dir)?;
+            write(&scan.tree).update_files(dir, &entries)?;
+            let known = read(&scan.tree).names(dir).unwrap_or_default();
+            let present: HashSet<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+            for name in known.keys().filter(|name| !present.contains(name.as_str())) {
                 write(&scan.tree).remove(&dir.join(name)?);
             }
-            for e in stale {
+            let touched: HashSet<&str> = touched.iter().map(String::as_str).collect();
+            let is_stale = |e: &&Entry| match known.get(&e.name) {
+                // Files with one name are up to date.
+                Some(is_linked) => {
+                    let is_folder = e.kind == EntryKind::Dir;
+                    touched.contains(e.name.as_str()) && (is_folder || *is_linked)
+                        || *is_linked && e.hard_link.is_none()
+                }
+                None => e.kind != EntryKind::Dir || touched.contains(e.name.as_str()),
+            };
+            let exclude = exclusions(&*volume);
+            for e in entries.iter().filter(|e| e.addressable).filter(is_stale) {
                 let path = dir.join(&e.name)?;
-                match scan::scan(&*volume, &path, &[], scan::NETWORK_THREADS, task) {
+                match scan::scan(&*volume, &path, &exclude, scan::NETWORK_THREADS, task) {
                     Ok(sub) => write(&scan.tree).insert_subtree(sub)?,
                     // Better an unknown size than the one it had before.
                     Err(e) => {
@@ -403,9 +402,9 @@ impl Core {
             Ok::<_, Error>(())
         })();
         scan.dirty.store(true, Relaxed);
-        if let Err(e) = result {
-            log::warn!("the scan of {location} was not brought up to date: {e}");
-        }
+        let Err(e) = result else { return true };
+        log::warn!("the scan of {location} was not brought up to date: {e}");
+        e.code != ErrorCode::Unreachable
     }
 
     /// To call before looking for the scan: a scan that ends meanwhile then knows about it.
@@ -569,6 +568,11 @@ impl Core {
             Ok(Output::default())
         }))
     }
+}
+
+/// Where other disks are mounted.
+fn exclusions(volume: &dyn Volume) -> Vec<RelPath> {
+    volume.local_path(&RelPath::root()).map(|root| scan::default_exclusions(&root)).unwrap_or_default()
 }
 
 /// For the application only: names of files and of servers are nobody else's business.

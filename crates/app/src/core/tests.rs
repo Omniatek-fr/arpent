@@ -157,6 +157,11 @@ fn from_duplicates_to_free_space() {
     std::os::unix::fs::symlink("alone", share.join("link")).unwrap();
     // A link to a file, and a second name: to set them aside would free nothing.
     std::os::unix::fs::symlink("../alone/c.jpg", share.join("photos/c.jpg")).unwrap();
+    // Its target is in a folder that is never searched.
+    fs::create_dir(share.join("#recycle")).unwrap();
+    fs::write(share.join("#recycle/e.jpg"), format!("e.jpg{text}")).unwrap();
+    std::os::unix::fs::symlink("../#recycle/e.jpg", share.join("alone/e.jpg")).unwrap();
+    fs::write(share.join("alone/e (1).jpg"), format!("e.jpg{text}")).unwrap();
     fs::hard_link(share.join("alone/c.jpg"), share.join("old/c.jpg")).unwrap();
     let home = tempfile::tempdir().unwrap();
     let core = new_core(home.path());
@@ -184,7 +189,7 @@ fn from_duplicates_to_free_space() {
     assert_eq!(core.duplicates().unwrap().groups, 0);
     assert_eq!(core.set_aside(&request).unwrap_err().code, ErrorCode::NotFound);
     let files = |path: &str| core.scan(&place).and_then(|s| read(&s.tree).lookup(&at("", path).path)).map(|t| t.files);
-    assert_eq!((files("old"), files("Arpent-duplicates"), files("")), (Some(1), Some(2), Some(8)));
+    assert_eq!((files("old"), files("Arpent-duplicates"), files("")), (Some(1), Some(2), Some(13)));
 
     let batch = core.aside_batches().remove(0);
     assert_eq!(wait(&core, core.restore_aside(batch.id).unwrap()).state, JobState::Done);

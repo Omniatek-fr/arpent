@@ -63,8 +63,6 @@ struct Search<'a> {
     reading: Mutex<HashMap<&'a str, usize>>,
     released: Condvar,
     saved: Mutex<Instant>,
-    /// Held by the class that uses more than its own thread.
-    spreading: Mutex<()>,
     /// Folders that are certainly links, or not, among those seen by several ways.
     direct: Mutex<HashMap<(LocationId, String), bool>>,
     /// Locations where a file was missing.
@@ -97,7 +95,6 @@ pub fn search(
         reading: Mutex::default(),
         released: Condvar::new(),
         saved: Mutex::new(Instant::now()),
-        spreading: Mutex::default(),
         direct: Mutex::default(),
         missing: Mutex::default(),
     };
@@ -108,17 +105,17 @@ pub fn search(
         let first = disks.next().flatten();
         by_disk.entry(first.filter(|_| disks.all(|d| d == first))).or_default().push(class);
     }
-    let by_disk: Vec<(Vec<&Class>, AtomicUsize)> =
-        by_disk.into_values().map(|classes| (classes, AtomicUsize::new(0))).collect();
+    let by_disk: Vec<(Vec<&Class>, AtomicUsize, Mutex<()>)> =
+        by_disk.into_values().map(|classes| (classes, AtomicUsize::new(0), Mutex::default())).collect();
     let stop: Mutex<Option<Error>> = Mutex::default();
     std::thread::scope(|s| {
-        for (classes, next) in &by_disk {
+        for (classes, next, spreading) in &by_disk {
             for _ in 0..THREADS.min(classes.len()) {
                 s.spawn(|| {
                     while lock(&stop).is_none()
                         && let Some(class) = classes.get(next.fetch_add(1, Relaxed))
                     {
-                        if let Err(e) = search.class(class) {
+                        if let Err(e) = search.class(class, spreading) {
                             lock(&stop).get_or_insert(e);
                         }
                     }
@@ -146,14 +143,15 @@ pub fn search(
 }
 
 impl<'a> Search<'a> {
-    fn class(&self, class: &Class) -> Result<()> {
+    /// `spreading`: held by the class of this disk that uses more than its own thread.
+    fn class(&self, class: &Class, spreading: &Mutex<()>) -> Result<()> {
         let size = class.size;
-        let same_ends = self.same_ends(class)?;
+        let same_ends = self.same_ends(class, spreading)?;
         // Numbers of the files around, asked only if they are of use.
         let mut around = None;
         for files in same_ends.into_values() {
             let count = files.len();
-            let distinct = if count > 1 { self.distinct(files, &mut around, class)? } else { Vec::new() };
+            let distinct = if count > 1 { self.distinct(files, &mut around, class, spreading)? } else { Vec::new() };
             (distinct.len()..count).for_each(|_| self.done(size));
             if distinct.len() == 1 {
                 self.done(size);
@@ -185,33 +183,44 @@ impl<'a> Search<'a> {
     }
 
     /// The files of a class that are still there, by their ends.
-    fn same_ends(&self, class: &Class) -> Result<HashMap<[u8; 16], Vec<File<'a>>>> {
+    fn same_ends(&self, class: &Class, spreading: &Mutex<()>) -> Result<HashMap<[u8; 16], Vec<File<'a>>>> {
         let found: Mutex<HashMap<[u8; 16], Vec<File>>> = Mutex::default();
+        self.for_each(&class.files, spreading, |location, path| {
+            match self.ends(location, path, class.size) {
+                Ok(Some(file)) => lock(&found).entry(file.hashes.ends).or_default().push(file),
+                Ok(None) => self.done(class.size),
+                Err(e) => self.skip(location, path, e, class.size)?,
+            }
+            self.save_sometimes();
+            Ok(())
+        })?;
+        Ok(found.into_inner().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// With several threads if there are many files: most of the time is waiting for answers.
+    fn for_each(
+        &self,
+        files: &[(LocationId, String)],
+        spreading: &Mutex<()>,
+        ask: impl Fn(&LocationId, &str) -> Result<()> + Sync,
+    ) -> Result<()> {
         let next = AtomicUsize::new(0);
         let work = || -> Result<()> {
-            while let Some((location, path)) = class.files.get(next.fetch_add(1, Relaxed)) {
+            while let Some((location, path)) = files.get(next.fetch_add(1, Relaxed)) {
                 self.task.check()?;
-                match self.ends(location, path, class.size) {
-                    Ok(Some(file)) => lock(&found).entry(file.hashes.ends).or_default().push(file),
-                    Ok(None) => self.done(class.size),
-                    Err(e) => self.skip(location, path, e, class.size)?,
-                }
-                self.save_sometimes();
+                ask(location, path)?;
             }
             Ok(())
         };
-        if class.files.len() < MANY {
-            work()?;
-        } else {
-            // Most of the time is waiting for answers. One such class at a time.
-            let _alone = lock(&self.spreading);
-            std::thread::scope(|s| {
-                let helpers: Vec<_> = (1..THREADS).map(|_| s.spawn(work)).collect();
-                let panicked = |_| Err(Error::new(ErrorCode::Io, "internal error while reading"));
-                helpers.into_iter().fold(work(), |result, h| result.and(h.join().unwrap_or_else(panicked)))
-            })?;
+        if files.len() < MANY {
+            return work();
         }
-        Ok(found.into_inner().unwrap_or_else(|e| e.into_inner()))
+        let _alone = lock(spreading);
+        std::thread::scope(|s| {
+            let helpers: Vec<_> = (1..THREADS).map(|_| s.spawn(work)).collect();
+            let panicked = |_| Err(Error::new(ErrorCode::Io, "internal error while reading"));
+            helpers.into_iter().fold(work(), |result, h| result.and(h.join().unwrap_or_else(panicked)))
+        })
     }
 
     fn save_sometimes(&self) {
@@ -229,15 +238,23 @@ impl<'a> Search<'a> {
     /// Through a link to a folder, both paths can be used: one of them is kept. A link to a file
     /// and a second name of a file free nothing, and nothing tells which path is the real one:
     /// all of them are left out.
-    fn distinct(&self, files: Vec<File<'a>>, around: &mut Option<Around>, class: &Class) -> Result<Vec<File<'a>>> {
+    fn distinct(
+        &self,
+        files: Vec<File<'a>>,
+        around: &mut Option<Around>,
+        class: &Class,
+        spreading: &Mutex<()>,
+    ) -> Result<Vec<File<'a>>> {
         if around.is_none() {
-            let mut found = Around::new();
-            for (location, path) in &class.around {
-                if let Some(number) = self.number(location, &RelPath::parse(path)?)? {
-                    found.entry((location.clone(), number)).or_default().push(path.clone());
+            let found: Mutex<Around> = Mutex::default();
+            self.for_each(&class.around, spreading, |location, path| {
+                let Ok(at) = RelPath::parse(path) else { return Ok(()) };
+                if let Some(number) = self.number(location, &at)? {
+                    lock(&found).entry((location.clone(), number)).or_default().push(path.to_owned());
                 }
-            }
-            *around = Some(found);
+                Ok(())
+            })?;
+            *around = Some(found.into_inner().unwrap_or_else(|e| e.into_inner()));
         }
         let outside = |location: &LocationId, number: u64| {
             around.as_ref().and_then(|a| a.get(&(location.clone(), number))).into_iter().flatten()

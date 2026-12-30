@@ -140,20 +140,6 @@ pub fn rename_no_replace(from: &Path, to: &Path, same_but_case: bool) -> io::Res
             return Err(e);
         }
     }
-    // A second name then the end of the first one: unlike a check then a rename, this cannot
-    // replace a file created meanwhile.
-    if !same_file() && fs::symlink_metadata(from)?.is_file() {
-        match fs::hard_link(from, to) {
-            Ok(()) => {
-                return fs::remove_file(from).inspect_err(|_| {
-                    let _ = fs::remove_file(to);
-                });
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-            // No hard links here.
-            Err(_) => {}
-        }
-    }
     if fs::symlink_metadata(to).is_ok() && !same_file() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }

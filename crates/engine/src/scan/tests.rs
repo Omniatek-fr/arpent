@@ -312,3 +312,31 @@ fn two_million_files() {
     }
     assert!(t.garbage < t.nodes.len());
 }
+
+/// Same result as a new scan, whatever changed in the folder.
+#[test]
+fn files_of_a_folder_follow_its_listing() {
+    let linked = |name: &str| Entry { hard_link: Some((1, 9)), ..file(name, 40) };
+    let before = |path: &str| match path {
+        "" => Ok(vec![dir("d"), linked("other-name")]),
+        "d" => Ok(vec![file("same", 1), file("bigger", 2), file("gone", 4), dir("sub"), linked("link")]),
+        _ => Ok(vec![file("deep", 100)]),
+    };
+    let after = |path: &str| match path {
+        "" => before(path),
+        "d" => Ok(vec![linked("link"), dir("sub"), file("bigger", 20), file("new", 8), file("same", 1)]),
+        _ => before(path),
+    };
+    let whole = |list: &dyn Fn(&str) -> Result<Vec<Entry>>| {
+        // One thread: the name of a linked file that counts depends on the order.
+        let list = |path: &str| list(path);
+        let entries: HashMap<&str, Vec<Entry>> = ["", "d", "d/sub"].map(|p| (p, list(p).unwrap())).into();
+        scan(&Fake(move |path: &str| Ok(entries[path].clone())), &p(""), &[], 1, &Task::new()).unwrap()
+    };
+    let mut tree = whole(&before);
+    tree.update_files(&p("d"), &after("d").unwrap()).unwrap();
+    let new = whole(&after);
+    assert_eq!(tree.names(&p("d")), new.names(&p("d")));
+    assert_eq!((tree.lookup(&p("d")), tree.lookup(&p(""))), (new.lookup(&p("d")), new.lookup(&p(""))));
+    assert_eq!(tree.top_files(&p(""), 9), new.top_files(&p(""), 9));
+}

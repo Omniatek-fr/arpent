@@ -172,20 +172,9 @@ impl State {
     }
 
     fn measure(&mut self, node: u32, entry: &Entry) {
-        let n = self.tree.node_mut(node);
-        n.modified = entry.modified.unwrap_or(NO_DATE);
-        if entry.kind != EntryKind::File {
-            return;
-        }
-        n.files = 1;
-        n.bytes = entry.on_disk;
-        n.size = entry.size;
-        n.category = category_of(&entry.name);
-        // `.ts` is TypeScript, but also what television recorders write.
-        if n.category == Category::Code && entry.size > 32 << 20 && entry.name.to_ascii_lowercase().ends_with(".ts") {
-            n.category = Category::Video;
-        }
-        if let Some(id) = entry.hard_link {
+        self.tree.describe(node, entry);
+        if let Some(id) = entry.hard_link.filter(|_| entry.kind == EntryKind::File) {
+            let n = self.tree.node_mut(node);
             n.flags |= LINKED;
             if !self.counted.insert(id) {
                 n.bytes = 0;
@@ -200,6 +189,25 @@ impl State {
         tree.unreadable += 1;
         if tree.skipped.len() < MAX_SKIPPED {
             tree.skipped.push(Skipped { path: tree.path_of(dir), reason });
+        }
+    }
+}
+
+impl ScanTree {
+    /// Writes in a node what the listing says of it, except its other names.
+    pub(super) fn describe(&mut self, node: u32, entry: &Entry) {
+        let n = self.node_mut(node);
+        n.modified = entry.modified.unwrap_or(NO_DATE);
+        if entry.kind != EntryKind::File {
+            return;
+        }
+        n.files = 1;
+        n.bytes = entry.on_disk;
+        n.size = entry.size;
+        n.category = category_of(&entry.name);
+        // `.ts` is TypeScript, but also what television recorders write.
+        if n.category == Category::Code && entry.size > 32 << 20 && entry.name.to_ascii_lowercase().ends_with(".ts") {
+            n.category = Category::Video;
         }
     }
 }

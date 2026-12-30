@@ -28,8 +28,8 @@ pub(super) struct Class {
     pub size: u64,
     /// Location and path.
     pub files: Vec<(LocationId, String)>,
-    /// Those of the same locations that are not in the folders to search. One of them can be a
-    /// file to which a link among `files` leads.
+    /// Those of the same locations that are not searched. One of them can be the file to which
+    /// a link among `files` leads.
     pub around: Vec<(LocationId, String)>,
 }
 
@@ -100,24 +100,36 @@ impl Candidates {
         let mut classes: HashMap<(usize, u64), Class> = HashMap::new();
         for s in &sources {
             let disk = disk(s);
-            let mut add = |file: KnownFile, inside: bool| {
+            let mut add = |file: KnownFile| {
                 let class = classes.entry((disk, file.size));
                 let class = class.or_insert_with(|| Class { size: file.size, files: Vec::new(), around: Vec::new() });
-                let list = if inside { &mut class.files } else { &mut class.around };
-                list.push((s.location.clone(), file.path));
+                class.files.push((s.location.clone(), file.path));
             };
             let wanted = |size| counts[disk].contains_key(&size);
-            filter(s.volume, params.min_size, |f| {
-                s.tree.files_of_size(&s.folder, f, wanted, |file| add(file, true));
-                if s.folder != *s.tree.root() {
-                    let is_outside =
-                        |path: &str| !sources.iter().any(|o| o.location == s.location && within(path, &o.folder));
-                    let root = s.tree.root();
-                    s.tree.files_of_size(root, f, wanted, |file| {
-                        if is_outside(&file.path) {
-                            add(file, false);
-                        }
-                    });
+            filter(s.volume, params.min_size, |f| s.tree.files_of_size(&s.folder, f, wanted, &mut add));
+        }
+        // Everything else in these locations, trash included: a link can lead there.
+        for (i, s) in sources.iter().enumerate() {
+            if sources[..i].iter().any(|other| other.location == s.location) {
+                continue;
+            }
+            let disk = disk(s);
+            let is_inside = |path: &str| {
+                let folders = sources.iter().filter(|o| o.location == s.location).map(|o| &o.folder);
+                let mut below = folders.filter(|f| within(path, f)).map(|f| path[f.as_str().len()..].split('/'));
+                below.any(|mut names| {
+                    let file = names.next_back().unwrap_or_default();
+                    let is_taken = |name: &str| !name.contains('\u{FFFD}') && !s.volume.is_alias(name);
+                    is_taken(file) && names.all(|name| enter(name) && is_taken(name))
+                })
+            };
+            let all = Filter { min_size: params.min_size.max(1), enter: &|_| true, take: &|_| true };
+            let wanted = |size| counts[disk].contains_key(&size);
+            s.tree.files_of_size(s.tree.root(), &all, wanted, |file| {
+                if !is_inside(&file.path)
+                    && let Some(class) = classes.get_mut(&(disk, file.size))
+                {
+                    class.around.push((s.location.clone(), file.path));
                 }
             });
         }

@@ -1,6 +1,6 @@
 //! The files of a scan, one by one, for the search of duplicates.
 use super::{EXCLUDED, LINKED, NO_DATE, Node, ScanTree, UNREADABLE};
-use crate::{EntryKind, RelPath};
+use crate::{Entry, EntryKind, RelPath, Result};
 use std::collections::HashMap;
 
 /// A file as it was when scanned.
@@ -34,15 +34,69 @@ impl ScanTree {
         self.find(folder).is_some_and(|i| read(self.node(i)))
     }
 
-    /// Everything directly in a folder, by name, with the space it takes.
-    pub fn names(&self, folder: &RelPath) -> Option<HashMap<String, u64>> {
+    /// Everything directly in a folder, by name. True for a file with several names.
+    pub fn names(&self, folder: &RelPath) -> Option<HashMap<String, bool>> {
         let dir = self.find(folder)?;
-        Some(self.child_nodes(dir).map(|i| self.node(i)).map(|n| (self.name(n).to_owned(), n.bytes)).collect())
+        let nodes = self.child_nodes(dir).map(|i| self.node(i));
+        Some(nodes.map(|n| (self.name(n).to_owned(), n.flags & LINKED != 0)).collect())
     }
 
-    /// The folders that were left out of the scan.
-    pub fn exclusions(&self) -> &[RelPath] {
-        &self.exclude
+    /// Makes the files directly in a folder match its listing, in one pass however many changed.
+    /// Folders and files with several names are left as they are.
+    pub fn update_files(&mut self, folder: &RelPath, entries: &[Entry]) -> Result<()> {
+        let Some(dir) = self.find(folder).filter(|&i| self.node(i).kind == EntryKind::Dir) else { return Ok(()) };
+        let is_plain = |e: &&Entry| e.kind != EntryKind::Dir && e.hard_link.is_none() && e.addressable;
+        let mut listed: HashMap<&str, &Entry> = entries.iter().filter(is_plain).map(|e| (e.name.as_str(), e)).collect();
+        let (mut gone_files, mut gone_bytes) = (0, 0u64);
+        let mut kept = Vec::new();
+        let children: Vec<u32> = self.child_nodes(dir).collect();
+        for i in children {
+            let (n, name) = (self.node(i), self.name(self.node(i)));
+            let is_other = n.kind == EntryKind::Dir || n.flags & LINKED != 0;
+            // A name with this character may be the approximation of one that is not Unicode.
+            let is_same = listed.get(name).map_or(name.contains('\u{FFFD}'), |e| {
+                let size = if e.kind == EntryKind::File { (e.size, e.on_disk) } else { (0, 0) };
+                (n.kind, n.size, n.bytes, n.modified) == (e.kind, size.0, size.1, e.modified.unwrap_or(NO_DATE))
+            });
+            if is_other || is_same {
+                listed.remove(name);
+                kept.push(i);
+            } else {
+                gone_files += n.files;
+                gone_bytes = gone_bytes.saturating_add(n.bytes);
+                self.garbage += 1;
+            }
+        }
+        self.node_mut(dir).first_child = 0;
+        for i in kept.into_iter().rev() {
+            self.attach(dir, i);
+        }
+        let (mut new_files, mut new_bytes) = (0, 0u64);
+        let mut result = Ok(());
+        for entry in listed.into_values() {
+            let node = match self.push(dir, &entry.name, entry.kind) {
+                Ok(node) => node,
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            };
+            self.describe(node, entry);
+            new_files += self.node(node).files;
+            new_bytes = new_bytes.saturating_add(self.node(node).bytes);
+        }
+        let mut i = dir;
+        loop {
+            let n = self.node_mut(i);
+            n.files = n.files - gone_files + new_files;
+            n.bytes = n.bytes.saturating_sub(gone_bytes).saturating_add(new_bytes);
+            if i == 0 {
+                break;
+            }
+            i = n.parent;
+        }
+        self.compact_if_needed();
+        result
     }
 
     /// Leaves out the files whose deletion would free nothing: those with several names, and
