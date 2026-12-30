@@ -1,26 +1,22 @@
 <script lang="ts">
-  import type { ApiError, Category, CategoryStat } from '../lib/api';
-  import { api, toApiError } from '../lib/backend';
+  import type { Category } from '../lib/api';
+  import { api } from '../lib/backend';
   import { i18n } from '../lib/i18n/index.svelte';
   import { app } from '../lib/state/app.svelte';
   import { explorer } from '../lib/state/explorer.svelte';
+  import { Follow } from '../lib/state/follow.svelte';
   import ScanGap from './ScanGap.svelte';
 
   let { onpick }: { onpick: (category: Category) => void } = $props();
   const t = $derived(i18n.t);
-  let stats = $state.raw<CategoryStat[] | null>(null);
-  let error = $state.raw<ApiError | null>(null);
+  const follow = new Follow(async (target) => (await api.categories(target)).filter((c) => c.files > 0).sort((a, b) => b.bytes - a.bytes));
+  const stats = $derived(follow.answer?.value ?? null);
+  const error = $derived(follow.answer?.error);
 
   $effect(() => {
-    const target = { location: explorer.location, path: explorer.path };
     void explorer.version;
-    void app.scans[target.location];
-    let alive = true;
-    api.categories(target).then(
-      (r) => alive && ((stats = r.filter((c) => c.files > 0).sort((a, b) => b.bytes - a.bytes)), (error = null)),
-      (e) => alive && ((stats = null), (error = toApiError(e))),
-    );
-    return () => (alive = false);
+    void app.scans[explorer.location];
+    follow.ask({ location: explorer.location, path: explorer.viewed });
   });
   const total = $derived(stats?.reduce((a, c) => a + c.bytes, 0) || 1);
   const most = $derived(stats?.[0]?.bytes || 1);
@@ -52,7 +48,7 @@
   .size { font-weight: 600; }
   .part { text-align: right; color: var(--ink-2); }
   .track { grid-column: 1 / 3; align-self: center; height: 12px; }
-  .track span { display: block; height: 100%; min-width: 2px; }
+  .track span { display: block; height: 100%; min-width: 2px; border-radius: 0 2px 2px 0; box-shadow: inset 0 0 0 1px var(--key-edge); }
   .count { text-align: right; color: var(--ink-2); font-size: 12px; white-space: nowrap; grid-column: 3; justify-self: end; }
   .empty { padding: 24px 18px; }
 </style>

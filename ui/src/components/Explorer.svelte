@@ -3,7 +3,7 @@
   import { i18n } from '../lib/i18n/index.svelte';
   import { parentOf, shown } from '../lib/paths';
   import {
-    allowed, askCompress, askDelete, here, newFolder, openItem, paste, toClipboard,
+    allowed, askCompress, askDelete, here, newFolder, openItem, paste, placeName, startRename, toClipboard,
   } from '../lib/state/actions.svelte';
   import { api } from '../lib/backend';
   import { app } from '../lib/state/app.svelte';
@@ -63,6 +63,10 @@
 
   const goUp = () => path && app.go({ screen: 'explorer', location, path: parentOf(path) });
 
+  /** Names the destination when it is not the open folder. */
+  const createLabel = $derived(allowed.into.path === path ? t.newFolder : t.newFolderIn(placeName(allowed.into)));
+  const pasteLabel = $derived(allowed.pasteInto.path === path ? t.paste : t.pasteInto(placeName(allowed.pasteInto)));
+
   function openMenu(x: number, y: number) {
     const [item] = explorer.items;
     const entries: MenuEntry[] = [];
@@ -70,7 +74,7 @@
       entries.push({ label: t.open, icon: item.kind === 'dir' ? 'folder' : 'external', keys: '↵', disabled: !allowed.open, run: () => openItem(item) });
       if (explorer.picked) entries.push({ label: t.showInFolder, icon: 'folder', run: () => explorer.show(item.target.location, item.target.path) });
     }
-    if (place && place.kind !== 'smb' && explorer.items.length < 2) {
+    if (place && place.kind !== 'smb' && explorer.chosen.length < 2) {
       const target = item?.target ?? here();
       entries.push({ label: t.showInSystem, icon: 'external', disabled: item && !item.addressable, run: () => app.attempt(() => api.revealInSystem(target)) });
     }
@@ -81,15 +85,15 @@
         { label: t.cut, icon: 'cut', keys: 'Ctrl+X', disabled: !allowed.cut, run: () => toClipboard('move') },
       );
     } else entries.push(null);
-    entries.push({ label: t.paste, icon: 'paste', keys: 'Ctrl+V', disabled: !allowed.paste, run: () => paste() });
+    entries.push({ label: pasteLabel, icon: 'paste', keys: 'Ctrl+V', disabled: !allowed.paste, run: () => paste() });
     if (item) {
       entries.push(
         null,
-        { label: t.rename, icon: 'rename', keys: 'F2', disabled: !allowed.rename, run: () => (explorer.renaming = item.name) },
+        { label: t.rename, icon: 'rename', keys: 'F2', disabled: !allowed.rename, run: startRename },
         { label: t.compressMore, icon: 'archive', disabled: !allowed.compress, run: askCompress },
       );
     }
-    entries.push({ label: t.newFolder, icon: 'folderPlus', keys: 'Ctrl+Shift+N', disabled: !allowed.create, run: newFolder });
+    entries.push({ label: createLabel, icon: 'folderPlus', keys: 'Ctrl+Shift+N', disabled: !allowed.create, run: newFolder });
     if (item) entries.push(null, { label: t.delete, icon: 'trash', keys: i18n.lang === 'fr' ? 'Suppr' : 'Del', danger: true, disabled: !allowed.remove, run: () => askDelete() });
     menu.open(x, y, entries);
   }
@@ -105,7 +109,7 @@
     else if (command && !e.shiftKey && key === 'v') paste();
     else if (command && !e.shiftKey && key === 'a') explorer.selectAll();
     else if (e.key === 'Delete') askDelete(e.shiftKey);
-    else if (e.key === 'F2' && allowed.rename) explorer.renaming = explorer.items[0]!.name;
+    else if (e.key === 'F2') startRename();
     else if (e.key === 'F5' || (command && key === 'r')) explorer.refresh();
     else if (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowUp')) goUp();
     else if (e.key === 'Escape') explorer.clear();
@@ -151,16 +155,24 @@
   </div>
 
   <div class="bar" role="toolbar" aria-label={t.actions}>
-    <button class="tool" title="{t.newFolder} (Ctrl+Shift+N)" aria-label={t.newFolder} disabled={!allowed.create} onclick={newFolder}><Icon name="folderPlus" /><span class="wide">{t.newFolder}</span></button>
+    <button class="tool" title="{createLabel} (Ctrl+Shift+N)" aria-label={createLabel} disabled={!allowed.create} onclick={newFolder}><Icon name="folderPlus" /><span class="wide">{t.newFolder}</span></button>
     <i></i>
     <button class="tool" title="{t.copy} (Ctrl+C)" aria-label={t.copy} disabled={!allowed.copy} onclick={() => toClipboard('copy')}><Icon name="copy" /></button>
     <button class="tool" title="{t.cut} (Ctrl+X)" aria-label={t.cut} disabled={!allowed.cut} onclick={() => toClipboard('move')}><Icon name="cut" /></button>
-    <button class="tool" title="{t.paste} (Ctrl+V)" aria-label={t.paste} disabled={!allowed.paste} onclick={() => paste()}><Icon name="paste" /></button>
-    <button class="tool" title="{t.rename} (F2)" aria-label={t.rename} disabled={!allowed.rename} onclick={() => (explorer.renaming = explorer.items[0]!.name)}><Icon name="rename" /></button>
+    <button class="tool" title="{pasteLabel} (Ctrl+V)" aria-label={pasteLabel} disabled={!allowed.paste} onclick={() => paste()}><Icon name="paste" /></button>
+    <button class="tool" title="{t.rename} (F2)" aria-label={t.rename} disabled={!allowed.rename} onclick={startRename}><Icon name="rename" /></button>
     <button class="tool" title={t.delete} aria-label={t.delete} disabled={!allowed.remove} onclick={() => askDelete()}><Icon name="trash" /></button>
     <i></i>
     <button class="tool" title={t.compress} disabled={!allowed.compress} onclick={askCompress}><Icon name="archive" /><span>{t.compress}</span></button>
-    <button class="tool end" aria-pressed={panel} title={panel ? t.panelHide : t.panelShow} onclick={() => (panel = !panel)}><Icon name="map" /><span>{t.panel}</span></button>
+    <span class="end"></span>
+    {#if explorer.tree}
+      <button class="tool" title={t.collapseAll} aria-label={t.collapseAll} disabled={!explorer.opened.size} onclick={() => explorer.collapseAll()}><Icon name="collapse" /></button>
+    {/if}
+    <div class="modes" role="group" aria-label={t.viewMode}>
+      <button aria-pressed={!explorer.tree} aria-label={t.viewList} title={t.listHint} onclick={() => explorer.setTree(false)}><Icon name="list" size={14} /><span class="roomy">{t.viewList}</span></button>
+      <button aria-pressed={explorer.tree} aria-label={t.viewTree} title={t.treeHint} onclick={() => explorer.setTree(true)}><Icon name="tree" size={14} /><span class="roomy">{t.viewTree}</span></button>
+    </div>
+    <button class="tool" aria-pressed={panel} aria-label={t.panel} title={panel ? t.panelHide : t.panelShow} onclick={() => (panel = !panel)}><Icon name="map" /><span class="wide">{t.panel}</span></button>
   </div>
 
   <div class={['panes', { stacked }]} bind:clientWidth={width} bind:clientHeight={height} bind:this={panes}>
@@ -194,9 +206,9 @@
       <span class="cut name">{shown(explorer.picked.target.path)}</span>
       {#if explorer.picked.size !== null}<span>{i18n.bytes(explorer.picked.size)}</span>{/if}
     {:else if !explorer.error && !explorer.loading}
-      <span>{t.itemCount(i18n.number(explorer.rows.length), explorer.rows.length === 1)}</span>
-      {#if explorer.items.length}
-        <span>{t.selectedCount(i18n.number(explorer.items.length), explorer.items.length === 1)}{selectedSize !== null ? `, ${i18n.bytes(selectedSize)}` : ''}</span>
+      <span>{t.itemCount(i18n.number(explorer.visible.length), explorer.visible.length === 1)}</span>
+      {#if explorer.chosen.length}
+        <span>{t.selectedCount(i18n.number(explorer.chosen.length), explorer.chosen.length === 1)}{selectedSize !== null ? `, ${i18n.bytes(selectedSize)}` : ''}</span>
       {/if}
     {/if}
   </div>
@@ -230,5 +242,11 @@
   .split:focus-visible { outline: none; background: var(--accent); }
   .message { display: grid; justify-items: start; gap: 12px; padding: 32px 24px; }
   .status { display: flex; gap: 16px; align-items: center; height: 26px; padding: 0 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); flex: none; white-space: nowrap; }
-  @container (max-width: 640px) { .wide, .free { display: none; } }
+  .modes { display: flex; height: 26px; margin-inline: 4px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface); }
+  .modes button { display: flex; align-items: center; gap: 6px; padding: 0 9px; border: 0; background: none; color: var(--ink-2); white-space: nowrap; }
+  .modes button + button { border-left: 1px solid var(--line-2); }
+  .modes button:hover { background: var(--hover); color: var(--ink); }
+  .modes [aria-pressed='true'] { background: var(--wash); color: var(--ink); font-weight: 600; }
+  @container (max-width: 720px) { .wide, .free { display: none; } }
+  @container (max-width: 540px) { .roomy { display: none; } }
 </style>

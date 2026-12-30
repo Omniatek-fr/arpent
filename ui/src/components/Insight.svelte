@@ -1,24 +1,38 @@
 <script lang="ts">
   import type { Category } from '../lib/api';
+  import { api } from '../lib/backend';
   import { i18n } from '../lib/i18n/index.svelte';
+  import { parentOf } from '../lib/paths';
+  import { goAbove, placeName } from '../lib/state/actions.svelte';
   import { app } from '../lib/state/app.svelte';
   import { explorer } from '../lib/state/explorer.svelte';
+  import { Follow } from '../lib/state/follow.svelte';
+  import Cabinet from './Cabinet.svelte';
   import Categories from './Categories.svelte';
   import Icon from './Icon.svelte';
   import TopFiles from './TopFiles.svelte';
-  import Treemap from './Treemap.svelte';
 
   let { openMenu }: { openMenu: (x: number, y: number) => void } = $props();
   const t = $derived(i18n.t);
-  type Tab = 'map' | 'top' | 'types';
-  let tab = $state<Tab>('map');
-  /** One category shown alone on the map. */
+  type Tab = 'cabinet' | 'top' | 'types';
+  let tab = $state<Tab>('cabinet');
+  /** One category shown alone in the cabinet. */
   let only = $state<Category | null>(null);
 
   const scan = $derived(app.scans[explorer.location]);
   const job = $derived(app.scanJob(explorer.location));
   const off = $derived(app.isOff(explorer.location));
-  const tabs = $derived<[Tab, string][]>([['map', t.map], ['top', t.topFiles], ['types', t.byType]]);
+  const tabs = $derived<[Tab, string][]>([['cabinet', t.cabinet], ['top', t.topFiles], ['types', t.byType]]);
+
+  // The content of the folder is read for every tab: the header gives its total.
+  const follow = new Follow((target) => api.contents(target));
+  $effect(() => {
+    void explorer.version;
+    if (scan) follow.ask({ location: explorer.location, path: explorer.viewed });
+  });
+  const answer = $derived(follow.answer);
+  const target = $derived(answer?.target ?? { location: explorer.location, path: explorer.viewed });
+  const above = $derived({ location: target.location, path: parentOf(target.path) });
 
   function tabKeys(e: KeyboardEvent) {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -46,10 +60,19 @@
         {/if}
       </div>
     </div>
+    <div class="shown">
+      <button class="tool" disabled={!target.path} aria-label={target.path ? t.cabinetUp(placeName(above)) : t.cabinetTop} title={target.path ? t.cabinetUp(placeName(above)) : t.cabinetTop} onclick={() => goAbove(target)}><Icon name="up" size={14} /></button>
+      <h2 class="cut name" title={placeName(target)} aria-live="polite">{placeName(target)}</h2>
+      {#if follow.slow}<span class="muted" role="status">{t.cabinetReading}</span>
+      {:else if answer?.value}
+        <span class="muted files">{t.fileCount(i18n.number(answer.value.files), answer.value.files === 1)}</span>
+        <strong>{i18n.bytes(answer.value.bytes)}</strong>
+      {/if}
+    </div>
     <div class="view" role="tabpanel" aria-label={tabs.find(([id]) => id === tab)![1]}>
-      {#if tab === 'map'}<Treemap bind:only {openMenu} />
+      {#if tab === 'cabinet'}{#if answer}<Cabinet {answer} bind:only {openMenu} />{/if}
       {:else if tab === 'top'}<TopFiles {openMenu} />
-      {:else}<Categories onpick={(c) => { only = c; tab = 'map'; }} />{/if}
+      {:else}<Categories onpick={(c) => { only = c; tab = 'cabinet'; }} />{/if}
     </div>
   {:else if scan === null}
     <div class="first">
@@ -81,6 +104,11 @@
   .age .tool { height: 24px; min-width: 24px; padding: 0 4px; }
   .view { flex: 1; min-height: 0; }
   .first { display: grid; justify-items: start; gap: 10px; padding: 28px 24px; max-width: 60ch; }
-  h2 { font-size: 15px; }
+  .first h2 { font-size: 15px; }
+  .shown { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 21px 0 11px; flex: none; container-type: inline-size; }
+  .shown h2 { flex: 1; font-size: 15px; }
+  .shown strong { font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .shown .muted { white-space: nowrap; }
+  @container (max-width: 340px) { .files { display: none; } }
   .btn { margin-top: 6px; }
 </style>

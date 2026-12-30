@@ -1,5 +1,5 @@
-// Drives the built interface with the demonstration engine: sign-in, then the archive
-// flow with both answers. Needs Playwright (local, or global through NODE_PATH).
+// Drives the built interface with the demonstration engine: sign-in, the cabinet, the tree,
+// then the archive flow with both answers. Needs Playwright (local, or global through NODE_PATH).
 // Usage: npm run build && npm run smoke
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -57,6 +57,71 @@ try {
   await place('Data').click();
   // Two names without a valid text look the same: both are listed, with the others.
   await row('unreadable-').nth(1).waitFor();
+
+  // One click on a folder: the cabinet shows its content, every item, as thick as it is big.
+  const showing = (name) => page.locator('.insight h2', { hasText: new RegExp(`^${name}$`) }).waitFor();
+  const shelf = (name) => page.locator('.layer:not([inert])').getByRole('option', { name: new RegExp(`^${name}`) });
+  await row('Projects').click();
+  await showing('Projects');
+  const [plans, site, station] = await Promise.all(['house plans', 'old website', 'weather-station'].map(async (n) => (await shelf(n).boundingBox()).height));
+  // 12.8 GB against 2.23 GB, and the smallest one still readable.
+  assert.ok(Math.abs(plans / site - 5.74) < 0.15, `${plans} / ${site}`);
+  assert.ok(station >= 21);
+  // Two folders: the open one, with both marked.
+  await row('Photos').click({ modifiers: ['Control'] });
+  await showing('Data');
+  await page.waitForFunction(() => document.querySelectorAll('.layer:not([inert]) .shelf[aria-selected=true]').length === 2);
+  // Deeper and back in the cabinet; the table stays where it is.
+  await shelf('Photos').click();
+  await showing('Photos');
+  assert.equal(await row('Photos').getAttribute('aria-selected'), 'true');
+  await shelf('2023').click();
+  await showing('2023');
+  await page.keyboard.press('ArrowLeft');
+  await showing('Photos');
+  await page.getByRole('button', { name: 'Up to Data' }).click();
+  await showing('Data');
+  assert.equal(await row('Music').count(), 1);
+  // Fast moves with the arrow keys end on the right folder.
+  await row('Disk images').click();
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp']) await page.keyboard.press(key);
+  await showing('Survey archives');
+
+  // Tree: folders open in place, at any depth, and stay open after an operation.
+  await page.getByRole('button', { name: 'Tree', exact: true }).click();
+  await row('Projects').click();
+  for (const name of ['house plans', 'scans']) {
+    await page.keyboard.press('ArrowRight');
+    await row(name).waitFor();
+    await page.keyboard.press('ArrowRight');
+  }
+  assert.equal(await row('scans').getAttribute('aria-level'), '3');
+  await page.keyboard.press('F2');
+  await page.keyboard.type('sheets');
+  await page.keyboard.press('Enter');
+  await row('sheets').waitFor();
+  await showing('sheets');
+  await page.getByRole('button', { name: 'New folder in sheets' }).waitFor();
+  // A folder and something inside it: one item to delete.
+  await row('house plans').click({ modifiers: ['Control'] });
+  await page.keyboard.press('Delete');
+  await dialog.getByText('Move this item to the trash?').waitFor();
+  await page.keyboard.press('Escape');
+  // 100 000 rows below other rows: only those in view are in the page.
+  await row('house plans').click();
+  await page.keyboard.press('ArrowLeft');
+  await row('weather-station').click();
+  await page.keyboard.press('ArrowRight');
+  await row('readings').click();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => Number(document.querySelector('.grid').getAttribute('aria-rowcount')) > 100_000);
+  assert.ok(await page.locator('.rows > *').count() < 80);
+  await showing('readings');
+  assert.ok(await page.locator('.shelf').count() < 80);
+  await page.getByRole('button', { name: 'Close all folders of the tree' }).click();
+  assert.equal(await page.locator('.grid').getAttribute('aria-rowcount'), '11');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+
   await row('Projects').dblclick();
   const archive = async (name) => {
     await row(name).click();

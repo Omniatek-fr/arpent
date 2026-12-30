@@ -1,37 +1,35 @@
 <script lang="ts">
-  import type { ApiError, FileHit } from '../lib/api';
-  import { api, toApiError } from '../lib/backend';
+  import { api } from '../lib/backend';
+  import type { FileHit } from '../lib/api';
   import { i18n } from '../lib/i18n/index.svelte';
   import { nameOf, parentOf, shown } from '../lib/paths';
   import { app } from '../lib/state/app.svelte';
   import { drag } from '../lib/state/drag.svelte';
   import { explorer } from '../lib/state/explorer.svelte';
+  import { Follow } from '../lib/state/follow.svelte';
   import ScanGap from './ScanGap.svelte';
 
   let { openMenu }: { openMenu: (x: number, y: number) => void } = $props();
   const t = $derived(i18n.t);
   const COUNT = 200;
-  let files = $state.raw<FileHit[] | null>(null);
-  let error = $state.raw<ApiError | null>(null);
+  const follow = new Follow((target) => api.topFiles(target, COUNT));
+  const files = $derived(follow.answer?.value ?? null);
+  const error = $derived(follow.answer?.error);
+  /** The folder that this list is about. */
+  const base = $derived(follow.answer?.target ?? { location: explorer.location, path: explorer.viewed });
   let list = $state<HTMLElement>();
 
   $effect(() => {
-    const target = { location: explorer.location, path: explorer.path };
     void explorer.version;
-    void app.scans[target.location];
-    let alive = true;
-    api.topFiles(target, COUNT).then(
-      (r) => alive && ((files = r), (error = null)),
-      (e) => alive && ((files = null), (error = toApiError(e))),
-    );
-    return () => (alive = false);
+    void app.scans[explorer.location];
+    follow.ask({ location: explorer.location, path: explorer.viewed });
   });
 
-  const at = $derived(files?.findIndex((f) => explorer.items.length === 1 && f.path === explorer.items[0]!.target.path) ?? -1);
+  const at = $derived(files?.findIndex((f) => explorer.chosen.length === 1 && f.path === explorer.chosen[0]!.target.path) ?? -1);
   const pick = (f: FileHit) =>
     explorer.pick({
-      target: { location: explorer.location, path: f.path }, name: nameOf(f.path), kind: 'file', size: f.size, addressable: !f.path.includes('\ufffd'),
-    });
+      target: { location: base.location, path: f.path }, name: nameOf(f.path), kind: 'file', size: f.size, addressable: !f.path.includes('\ufffd'),
+    }, base.path);
   function onkeydown(e: KeyboardEvent) {
     if (!files?.length || e.altKey || e.ctrlKey) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
@@ -39,12 +37,12 @@
       const next = files[Math.min(files.length - 1, Math.max(0, at + step))]!;
       pick(next);
       list?.children[files.indexOf(next)]?.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter' && files[at]) explorer.show(explorer.location, files[at]!.path);
+    } else if (e.key === 'Enter' && files[at]) explorer.show(base.location, files[at]!.path);
     else return;
     e.preventDefault();
     e.stopPropagation();
   }
-  const folder = (f: FileHit) => shown(parentOf(f.path).slice(explorer.path ? explorer.path.length + 1 : 0));
+  const folder = (f: FileHit) => shown(parentOf(f.path).slice(base.path ? base.path.length + 1 : 0));
 </script>
 
 {#if error}<ScanGap {error} />
@@ -60,7 +58,7 @@
           pick(f);
           drag.arm(e, () => explorer.items);
         }}
-        ondblclick={() => explorer.show(explorer.location, f.path)}
+        ondblclick={() => explorer.show(base.location, f.path)}
         oncontextmenu={(e) => {
           e.preventDefault();
           openMenu(e.clientX, e.clientY);
@@ -81,7 +79,6 @@
   .hit:hover { background: var(--hover); }
   .hit[aria-selected='true'] { background: var(--wash); }
   .files:focus-visible { outline-offset: -2px; }
-  .key { width: 10px; height: 10px; }
   .who { display: grid; min-width: 0; line-height: 1.3; }
   .who .muted { font-size: 12px; min-height: 15px; }
   .date { color: var(--ink-2); font-size: 12px; }

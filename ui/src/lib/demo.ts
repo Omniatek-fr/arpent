@@ -498,7 +498,7 @@ export const demoApi: Api = {
     const part = (n: Node, at: string): Part => {
       const by = new Map<Category, number>();
       for (const [f] of walk(n, at)) if (f.kind === 'file') by.set(categoryOf(f.name), (by.get(categoryOf(f.name)) ?? 0) + f.size);
-      const category = [...by].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'other';
+      const category = n.kind === 'file' ? categoryOf(n.name) : [...by].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'other';
       return { name: n.name, path: join(at, n.name), kind: n.kind, size: n.total, category, grouped: false };
     };
     const several = (nodes: Node[], at: string): Part => ({

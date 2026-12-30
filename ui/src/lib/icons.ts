@@ -30,6 +30,8 @@ export const icons = {
   close: 'M3.5 3.5l9 9M12.5 3.5l-9 9',
   map: 'M2.5 2.5h11v11h-11zM9 2.5v11M2.5 8H9M9 6h4.5M9 10h4.5',
   list: 'M2.5 4h11M2.5 8h11M2.5 12h11',
+  tree: 'M2.5 3h5M4.5 3v10.5M4.5 8H7M4.5 13.5H7M9 8h4.5M9 13.5h4.5',
+  collapse: 'M4 2.5l4 4 4-4M4 13.5l4-4 4 4',
   bars: 'M2.5 3.5h11M2.5 8h7M2.5 12.5h4',
   sidebar: 'M2.5 3h11v10h-11zM6.5 3v10',
   panel: 'M2.5 3h11v10h-11zM8.5 3v10',

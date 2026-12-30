@@ -26,16 +26,37 @@
   --shadow: 0 1px 2px rgb(21 33 31 / 0.08), 0 8px 24px rgb(21 33 31 / 0.16);
   --scrim: rgb(21 33 31 / 0.35);
 
-  /* Categories: order and steps checked for colour vision and contrast. */
-  --cat-video: #3f78b8;
-  --cat-image: #d9743a;
-  --cat-audio: #1f9e8a;
-  --cat-document: #cf9a1c;
-  --cat-archive: #c96a9a;
-  --cat-diskImage: #4a8f3c;
-  --cat-code: #7a62c4;
-  --cat-program: #cc5250;
-  --cat-other: #8b9693;
+  /* Categories, as lacquers: dark text reads on each of them, and any two stay apart
+     with every kind of colour vision (checked with all pairs, names always beside). */
+  --cat-video: #648dca;
+  --cat-image: #ea9781;
+  --cat-audio: #26a099;
+  --cat-document: #dfc172;
+  --cat-archive: #f0aadb;
+  --cat-diskImage: #8ad8a7;
+  --cat-code: #b099e1;
+  --cat-program: #b57f6d;
+  --cat-other: #a7b1ad;
+  --on-cat: #15211f;
+
+  /* The cabinet: frame and boards, back panel, light from above. */
+  --case: #ffffff;
+  --case-edge: #c3cdc9;
+  --case-back: #eef2f0;
+  --case-shadow: 0 1px 1px rgb(21 33 31 / 0.05), 0 5px 14px -4px rgb(21 33 31 / 0.16);
+  --ledge: rgb(21 33 31 / 0.2);
+  --under: rgb(21 33 31 / 0.13);
+  --plinth: #aebab5;
+  --plinth-top: #7f8f8a;
+  --lift: #ffffff;
+  /* Outline of the small samples, which are paler than the panels around. */
+  --key-edge: rgb(21 33 31 / 0.35);
+  --shine: rgb(255 255 255 / 0.55);
+  --lacquer: 80%;
+  --lacquer-lit: 92%;
+  --tint: 58%;
+  --thing-base: #ffffff;
+  --rest: 20%;
 
   --row: 28px;
   --radius: 3px;
@@ -68,15 +89,33 @@
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 28px rgb(0 0 0 / 0.5);
   --scrim: rgb(0 0 0 / 0.55);
 
-  --cat-video: #4f8ccb;
-  --cat-image: #d9743a;
-  --cat-audio: #1f9e8a;
-  --cat-document: #c9941f;
-  --cat-archive: #cc5f94;
-  --cat-diskImage: #4f9a40;
-  --cat-code: #8f7bd6;
-  --cat-program: #d65f5c;
-  --cat-other: #76827f;
+  --cat-video: #5e79ba;
+  --cat-image: #e7957e;
+  --cat-audio: #52a3a2;
+  --cat-document: #b49d4f;
+  --cat-archive: #dfa0d9;
+  --cat-diskImage: #308c67;
+  --cat-code: #a38fcf;
+  --cat-program: #ae6748;
+  --cat-other: #97a09d;
+  --on-cat: #f4f8f7;
+
+  --case: #364344;
+  --case-edge: #465354;
+  --case-back: #121819;
+  --case-shadow: 0 5px 16px -4px rgb(0 0 0 / 0.6);
+  --ledge: rgb(0 0 0 / 0.45);
+  --under: rgb(0 0 0 / 0.38);
+  --plinth: #232c2d;
+  --plinth-top: #0b1011;
+  --lift: #ffffff;
+  --key-edge: transparent;
+  --shine: rgb(255 255 255 / 0.12);
+  --lacquer: 50%;
+  --lacquer-lit: 58%;
+  --tint: 58%;
+  --thing-base: #121819;
+  --rest: 5%;
   color-scheme: dark;
 }
 /* Before the settings are read. */
@@ -172,6 +211,8 @@ input { caret-color: var(--accent); }
 .link:hover { color: var(--accent-2); }
 .muted { color: var(--ink-2); }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Colour of a category, beside its name. */
+.key { width: 10px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--key-edge); }
 /* A name from a disk keeps its own direction and never affects the text around it. */
 .name { unicode-bidi: isolate; }
 .sr {
