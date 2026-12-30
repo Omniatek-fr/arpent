@@ -49,6 +49,14 @@ pub fn pairs_of(groups: &[Group]) -> Vec<Pair> {
                 let (one, two) = (&group.copies[i], &group.copies[j]);
                 let (top_one, top_two, below) = split(&one.path, &two.path);
                 let (one, two) = ((one.location.as_str(), top_one), (two.location.as_str(), top_two));
+                // Side by side: all are compared to the first one of the folder, which would stay.
+                let is_beside = |k: usize| {
+                    let c = &group.copies[k];
+                    c.location == group.copies[i].location && folder_of(&c.path) == top_one
+                };
+                if one == two && (0..i).any(is_beside) {
+                    continue;
+                }
                 let (key, indexes) = if one <= two { ((one, two), (i, j)) } else { ((two, one), (j, i)) };
                 let folders: Vec<&str> = below.split('/').collect();
                 let folders = &folders[..folders.len() - 1];
@@ -88,6 +96,10 @@ pub fn pairs_of(groups: &[Group]) -> Vec<Pair> {
     pairs
 }
 
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 /// The folders above what the two paths have in common at their end, and that common part. It
 /// has at least the name of the file if it is the same, else `below` is empty and the folders
 /// are those of the files.
@@ -101,8 +113,7 @@ fn split<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str, &'a str) {
     }
     let top = |p: &'a str| p.get(..p.len().saturating_sub(common)).unwrap_or_default();
     if common == 0 {
-        let folder = |p: &'a str| p.rsplit_once('/').map_or("", |(folder, _)| folder);
-        return (folder(a), folder(b), "");
+        return (folder_of(a), folder_of(b), "");
     }
     (top(a), top(b), &a[(a.len() + 1).saturating_sub(common)..])
 }

@@ -162,7 +162,7 @@ fn pairs_are_the_highest_folders_with_the_same_content() {
     let pairs = pairs_of(&groups);
     let shown: Vec<_> = pairs.iter().map(|p| (p.a.path.as_str(), p.b.path.as_str(), p.files, p.bytes)).collect();
     assert_eq!(shown, [("mine/photos", "old/pc/photos", 2, 30), ("photos", "photos", 1, 5), ("", "x", 1, 1)]);
-    assert_eq!(pairs[1].matches, [(2, 0, 1), (2, 0, 2), (2, 1, 2)]);
+    assert_eq!(pairs[1].matches, [(2, 0, 1), (2, 0, 2)]);
     assert_eq!(pairs[2].matches, [(3, 0, 1)]);
 }
 
