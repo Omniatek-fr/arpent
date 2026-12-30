@@ -165,9 +165,46 @@ fn pairs_are_the_highest_folders_with_the_same_content() {
     ];
     let pairs = pairs_of(&groups);
     let shown: Vec<_> = pairs.iter().map(|p| (p.a.path.as_str(), p.b.path.as_str(), p.files, p.bytes)).collect();
-    assert_eq!(shown, [("mine/photos", "old/pc/photos", 2, 30), ("photos", "photos", 1, 5), ("", "x", 1, 1)]);
+    assert_eq!(shown, [("mine/photos", "old/pc/photos", 2, 30), ("photos", "photos", 2, 10), ("", "x", 1, 1)]);
     assert_eq!(pairs[1].matches, [(2, 0, 1), (2, 0, 2)]);
     assert_eq!(pairs[2].matches, [(3, 0, 1)]);
+}
+
+/// Renamed or not, in one order or the other: one pair for two folders.
+#[test]
+fn two_folders_give_one_pair() {
+    let groups = [
+        group(10, &["a/photos/1.jpg", "a-b/photos/1.jpg"]),
+        group(7, &["a/photos/2.jpg", "a-b/photos/IMG_2.jpg"]),
+        group(3, &["a/photos/3.jpg", "a-b/photos/3.jpg", "a-b/photos/3 (1).jpg"]),
+    ];
+    let pairs = pairs_of(&groups);
+    assert_eq!(pairs.len(), 2, "{pairs:#?}");
+    let pair = &pairs[0];
+    assert_eq!((pair.files, pair.bytes, pair.matches.len()), (3, 20, 4));
+    for &(g, a, b) in &pair.matches {
+        for (side, copy) in [(&pair.a, a), (&pair.b, b)] {
+            let path = &groups[g as usize].copies[copy as usize].path;
+            assert_eq!(path.rsplit_once('/').unwrap().0, side.path);
+        }
+    }
+}
+
+#[test]
+fn many_files_of_one_size() {
+    let files: Vec<(String, String)> = (0..300).map(|n| (format!("{n}"), format!("{:04}", n % 150))).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    let groups = Disk::new(&files).found();
+    assert_eq!((groups.len(), groups.iter().map(|g| g.copies.len()).sum::<usize>()), (150, 300));
+}
+
+#[test]
+fn what_is_aside_is_never_searched_nor_moved() {
+    let d = Disk::new(&[("a", "abc"), ("Arpent-duplicates/s/a", "abc"), ("Arpent-duplicates/s/b", "abc")]);
+    assert!(d.search_in("Arpent-duplicates/s", &HashCache::open(d.home.join("hashes"))).0.is_empty());
+    let moves = [d.the_move("Arpent-duplicates/s/a", "a")];
+    let out = d.set_aside().set_aside(&d.open(), &moves, 0, "t", &Task::new());
+    assert_eq!(reasons(&out), [ErrorCode::Unsupported]);
 }
 
 #[test]

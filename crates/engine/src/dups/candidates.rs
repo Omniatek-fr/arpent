@@ -59,6 +59,11 @@ fn enter(name: &str) -> bool {
         && !name.contains('\u{FFFD}')
 }
 
+/// Whether duplicates are searched in this folder.
+pub fn is_searched(folder: &RelPath) -> bool {
+    folder.components().all(enter)
+}
+
 fn filter<T>(volume: &dyn Volume, min_size: u64, ask: impl FnOnce(&Filter) -> T) -> T {
     let take = |name: &str| !name.contains('\u{FFFD}') && !volume.is_alias(name);
     let enter = |name: &str| enter(name) && !volume.is_alias(name);
@@ -69,15 +74,16 @@ fn filter<T>(volume: &dyn Volume, min_size: u64, ask: impl FnOnce(&Filter) -> T)
 impl Candidates {
     /// Those with the most to gain first.
     pub fn new(sources: &[Source], params: Params) -> Self {
+        let sources: Vec<&Source> = sources.iter().filter(|s| is_searched(&s.folder)).collect();
         // A folder inside another one would show its files twice.
         let is_repeated = |i: usize| {
-            let s = &sources[i];
+            let s = sources[i];
             sources.iter().enumerate().any(|(j, other)| {
                 let inside = other.location == s.location && s.folder.is_within(&other.folder);
                 j != i && inside && (s.folder != other.folder || j < i)
             })
         };
-        let sources: Vec<&Source> = (0..sources.len()).filter(|&i| !is_repeated(i)).map(|i| &sources[i]).collect();
+        let sources: Vec<&Source> = (0..sources.len()).filter(|&i| !is_repeated(i)).map(|i| sources[i]).collect();
         let mut disks: Vec<&str> = sources.iter().map(|s| s.disk.as_str()).collect();
         disks.sort_unstable();
         disks.dedup();

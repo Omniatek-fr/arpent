@@ -179,8 +179,11 @@ impl SetAside {
         for m in moves {
             let from = RelPath::parse(&m.remove.path)?;
             // The last copy would go.
-            if removed.contains(&(m.keep.location.as_str(), m.keep.path.as_str())) || is_aside(&m.keep.path) {
-                let reason = Error::new(ErrorCode::Unsupported, "the copy to keep is to be set aside too");
+            if removed.contains(&(m.keep.location.as_str(), m.keep.path.as_str()))
+                || is_aside(&m.keep.path)
+                || is_aside(&m.remove.path)
+            {
+                let reason = Error::new(ErrorCode::Unsupported, "one of both copies is, or is to be, set aside");
                 skip(out, &from, reason.at(&m.keep.path))?;
                 continue;
             }

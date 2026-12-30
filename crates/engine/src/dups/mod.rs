@@ -17,9 +17,9 @@ mod tests;
 
 pub use aside::{Move, Open, Outcome, SetAside};
 pub use cache::HashCache;
-pub use candidates::{Candidates, Params, Source, count_files};
+pub use candidates::{Candidates, Params, Source, count_files, is_searched};
 pub use journal::Batch;
-pub use pairs::{Pair, Side, pairs_of};
+pub use pairs::{Pair, Side, has_pairs, pairs_of};
 pub use search::{Found, Place, search};
 
 /// Name of the folder that receives what is set aside. Never searched.

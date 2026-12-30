@@ -284,12 +284,15 @@ impl Core {
     pub fn forget_server(&self, id: &str) -> Result<()> {
         let shares = self.servers.list().into_iter().find(|s| s.id == id).map(|s| s.shares).unwrap_or_default();
         let forgotten = self.servers.forget(id);
+        let ids: Vec<&str> = shares.iter().map(|s| s.id.as_str()).collect();
+        if let Some(job) = self.duplicates.forget_locations(&ids) {
+            self.jobs.cancel(job);
+        }
         for share in shares {
             if let Some(job) = self.jobs.running_scan(&share.id) {
                 self.jobs.cancel(job);
             }
             lock(&self.scans).remove(&share.id);
-            self.duplicates.forget_location(&share.id);
             let _alone = lock(&self.saving);
             let _ = fs::remove_file(self.scan_file(&share.id));
         }

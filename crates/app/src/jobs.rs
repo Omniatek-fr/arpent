@@ -221,7 +221,7 @@ impl Jobs {
         self.slots().values().any(|s| s.job.state == JobState::Running && kinds.contains(&s.job.kind))
     }
 
-    /// Waits for the end of another job, which `task` then also cancels.
+    /// Waits for the end of another job. That one goes on if `task` is cancelled.
     pub fn wait(&self, id: u64, task: &Task) -> Result<()> {
         loop {
             match self.slots().get(&id).map(|s| (s.job.state, s.job.error.clone())) {
@@ -229,10 +229,7 @@ impl Jobs {
                 Some((_, Some(e))) => return Err(e),
                 _ => return Ok(()),
             }
-            if let Err(e) = task.check() {
-                self.cancel(id);
-                return Err(e);
-            }
+            task.check()?;
             std::thread::sleep(Duration::from_millis(100));
         }
     }

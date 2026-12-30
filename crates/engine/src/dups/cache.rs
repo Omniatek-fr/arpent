@@ -144,10 +144,11 @@ fn encode(records: &mut HashMap<[u8; 16], Record>) -> Vec<u8> {
     let day = today();
     records.retain(|_, r| day.saturating_sub(r.day) <= MAX_DAYS);
     if records.len() > MAX_RECORDS {
-        let mut sizes: Vec<u64> = records.values().map(|r| r.size).collect();
-        let (_, least, _) = sizes.select_nth_unstable_by(MAX_RECORDS, |a, b| b.cmp(a));
+        // With the key, so that exactly this many stay, and the same ones each time.
+        let mut order: Vec<(u64, [u8; 16])> = records.iter().map(|(key, r)| (r.size, *key)).collect();
+        let (_, least, _) = order.select_nth_unstable_by(MAX_RECORDS, |a, b| b.cmp(a));
         let least = *least;
-        records.retain(|_, r| r.size > least);
+        records.retain(|key, r| (r.size, *key) > least);
     }
     let mut out = Vec::with_capacity(MAGIC.len() + records.len() * RECORD + CHECKSUM);
     out.extend_from_slice(MAGIC);

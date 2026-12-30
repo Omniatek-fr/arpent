@@ -6,8 +6,8 @@ use crate::{
 use arpent_engine::{
     Error, ErrorCode, RelPath, Result, Target, Task, Volume,
     dups::{
-        self, ASIDE_FOLDER, Batch, Candidates, FileCopy, Group, HashCache, Move, Outcome, Pair, Params, Place,
-        SetAside, Side, Source, looks_like_program, pairs_of,
+        self, ASIDE_FOLDER, Batch, Candidates, FileCopy, Found, Group, HashCache, Move, Outcome, Pair, Params, Place,
+        SetAside, Side, Source, has_pairs, is_searched, looks_like_program, pairs_of,
     },
     ops::OpReport,
 };
@@ -19,6 +19,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering::Relaxed},
+        mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -26,7 +27,9 @@ use std::{
 const PAIRS_SHOWN: usize = 500;
 const GROUPS_SHOWN: usize = 200;
 const COPIES_SHOWN: usize = 100;
+const COPIES_IN_PAGE: usize = 2000;
 const PAGE: usize = 1000;
+const TICK: Duration = Duration::from_millis(500);
 const REFRESH: Duration = Duration::from_secs(2);
 /// An older scan is made again: too many files would be missed.
 const SCAN_AGE_MS: i64 = 24 * 3600 * 1000;
@@ -51,6 +54,10 @@ pub struct DuplicatePair {
     pub bytes: u64,
     pub files_in_a: Option<u64>,
     pub files_in_b: Option<u64>,
+    /// Those that the search left out too.
+    pub all_in_a: Option<u64>,
+    pub all_in_b: Option<u64>,
+    pub rows: usize,
     pub program: bool,
     pub across_disks: bool,
 }
@@ -84,6 +91,8 @@ pub struct DuplicateResults {
     pub excess: u64,
     pub pairs: Vec<DuplicatePair>,
     pub more_pairs: usize,
+    pub unpaired: usize,
+    pub same_file: u64,
     pub top: Vec<DuplicateGroup>,
 }
 
@@ -143,6 +152,7 @@ struct Results {
     pairs: Vec<DuplicatePair>,
     matches: HashMap<u32, Vec<(u32, u32, u32)>>,
     more_pairs: usize,
+    same_file: u64,
     /// A pair keeps its number while more files are found.
     numbers: HashMap<(Side, Side), u32>,
     disks: HashMap<String, String>,
@@ -174,11 +184,16 @@ impl Duplicates {
         }
     }
 
-    pub fn forget_location(&self, location: &str) {
-        self.hashes.remove(location);
-        if let Some(r) = lock(&self.results).as_mut() {
-            r.volumes.remove(location);
-        }
+    /// For a server that is forgotten: what was found on it, and its search if it is running.
+    /// Gives the number of that job.
+    pub fn forget_locations(&self, locations: &[&str]) -> Option<u64> {
+        locations.iter().for_each(|l| self.hashes.remove(l));
+        let mut results = lock(&self.results);
+        let is_there = |r: &mut Results| r.params.places.iter().any(|p| locations.contains(&p.location.as_str()));
+        let gone = results.take_if(is_there)?;
+        drop(results);
+        (self.changed)();
+        Some(gone.job)
     }
 }
 
@@ -203,13 +218,17 @@ impl Results {
                 let next = self.numbers.len() as u32;
                 let id = *self.numbers.entry(p.key).or_insert(next);
                 let program = looks_like_program(&p.a.path) || looks_like_program(&p.b.path);
+                let rows = p.matches.len();
                 self.matches.insert(id, p.matches);
                 DuplicatePair {
                     id,
                     files: p.files,
                     bytes: p.bytes,
-                    files_in_a: counts.get(&p.a).copied(),
-                    files_in_b: counts.get(&p.b).copied(),
+                    files_in_a: counts.get(&p.a).map(|c| c.0),
+                    files_in_b: counts.get(&p.b).map(|c| c.0),
+                    all_in_a: counts.get(&p.a).map(|c| c.1),
+                    all_in_b: counts.get(&p.b).map(|c| c.1),
+                    rows,
                     program,
                     across_disks: self.disks.get(&p.a.location) != self.disks.get(&p.b.location),
                     a: p.a,
@@ -221,7 +240,8 @@ impl Results {
         self.cost = start.elapsed();
     }
 
-    fn count(&self, core: &Core, pairs: &[Pair]) -> HashMap<Side, u64> {
+    /// Files that the search looks at, and all files, in the folders of these pairs.
+    fn count(&self, core: &Core, pairs: &[Pair]) -> HashMap<Side, (u64, u64)> {
         let mut folders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for side in pairs.iter().flat_map(|p| [&p.a, &p.b]) {
             folders.entry(&side.location).or_default().insert(&side.path);
@@ -230,9 +250,11 @@ impl Results {
         for (location, folders) in folders {
             let (Some(scan), Some(volume)) = (core.scan(location), self.volumes.get(location)) else { continue };
             let folders: Vec<RelPath> = folders.into_iter().filter_map(|f| RelPath::parse(f).ok()).collect();
-            let found = dups::count_files(&**volume, &read(&scan.tree), &folders, self.params.min_size);
+            let tree = read(&scan.tree);
+            let found = dups::count_files(&**volume, &tree, &folders, self.params.min_size);
             for (folder, count) in folders.into_iter().zip(found) {
-                if let Some(count) = count {
+                if let (Some(count), Some(all)) = (count, tree.lookup(&folder)) {
+                    let count = (count, all.files);
                     counts.insert(Side { location: location.to_owned(), path: folder.into() }, count);
                 }
             }
@@ -244,15 +266,20 @@ impl Results {
         self.groups.get(id as usize).ok_or_else(outdated)
     }
 
-    fn shown(&self, ids: &[u32]) -> Vec<DuplicateGroup> {
-        let group = |&id: &u32| {
+    /// As many of these groups as can be drawn at once, at least one.
+    fn shown(&self, ids: impl Iterator<Item = u32>) -> Vec<DuplicateGroup> {
+        let mut room = COPIES_IN_PAGE;
+        let mut shown = Vec::new();
+        for id in ids {
             let g = &self.groups[id as usize];
-            {
-                let copies = g.copies.iter().take(COPIES_SHOWN).cloned().collect();
-                DuplicateGroup { id, size: g.size, count: g.copies.len(), copies }
+            let copies: Vec<FileCopy> = g.copies.iter().take(COPIES_SHOWN).cloned().collect();
+            if copies.len() > room && !shown.is_empty() {
+                break;
             }
-        };
-        ids.iter().map(group).collect()
+            room = room.saturating_sub(copies.len());
+            shown.push(DuplicateGroup { id, size: g.size, count: g.copies.len(), copies });
+        }
+        shown
     }
 
     /// What to move, with for each file the copy that stays. Every group keeps at least one.
@@ -334,15 +361,14 @@ impl Core {
             excess: r.order.iter().fold(0, |sum, &g| sum.saturating_add(r.groups[g as usize].excess())),
             pairs: r.pairs.clone(),
             more_pairs: r.more_pairs,
-            top: r.shown(&r.order[..r.order.len().min(GROUPS_SHOWN)]),
+            unpaired: r.order.iter().filter(|&&g| !has_pairs(&r.groups[g as usize])).count(),
+            same_file: r.same_file,
+            top: r.shown(r.order.iter().copied().take(GROUPS_SHOWN)),
         })
     }
 
     pub fn duplicate_groups(&self, search: u64, from: usize, count: usize) -> Result<Vec<DuplicateGroup>> {
-        self.with_results(search, |r| {
-            let ids: Vec<u32> = r.order.iter().skip(from).take(count.min(PAGE)).copied().collect();
-            Ok(r.shown(&ids))
-        })
+        self.with_results(search, |r| Ok(r.shown(r.order.iter().skip(from).take(count.min(PAGE)).copied())))
     }
 
     pub fn pair_files(&self, search: u64, pair: u32, from: usize, count: usize) -> Result<Vec<MatchedFile>> {
@@ -390,13 +416,17 @@ impl Core {
         if params.places.len() > 1 {
             title = format!("{title} (+{})", params.places.len() - 1);
         }
+        if !params.places.iter().any(|p| is_searched(&p.path)) {
+            return Err(Error::new(ErrorCode::Unsupported, "duplicates are not searched there").at(&first.path));
+        }
+        // First: it forgets the disks that were unplugged.
+        let mut disks = self.disks();
         let mut volumes: HashMap<String, Arc<dyn Volume>> = HashMap::new();
         for place in &params.places {
             if !volumes.contains_key(&place.location) {
                 volumes.insert(place.location.clone(), self.volume(&place.location)?);
             }
         }
-        let mut disks = self.disks();
         for location in volumes.keys() {
             disks.entry(location.clone()).or_insert_with(|| location.clone());
         }
@@ -407,17 +437,26 @@ impl Core {
         let mut results = lock(&self.duplicates.results);
         let asked = params.clone();
         let (of_job, volumes_shown) = (disks.clone(), volumes.clone());
+        let of_volumes: Vec<String> = volumes.keys().cloned().collect();
         let job = self.start_alone(JobKind::Duplicates, title, location, move |core, job| {
             let found = core.search(search, &asked, &volumes, &of_job, job);
             {
                 let mut results = lock(&core.duplicates.results);
                 if let Some(r) = results.as_mut().filter(|r| r.search == search) {
+                    r.same_file = found.as_ref().map_or(0, |f| f.same_file);
                     r.state = if found.is_ok() { SearchState::Complete } else { SearchState::Stopped };
                     r.arrange(core);
                 }
             }
             (core.duplicates.changed)();
-            Ok(Output { report: Some(found?), archive: None })
+            // Written once more by a search that was running when its server was forgotten.
+            for location in of_volumes.iter().filter(|l| !l.starts_with("local:") && !core.servers.knows(l)) {
+                core.duplicates.hashes.remove(location);
+            }
+            let found = found?;
+            let report =
+                OpReport { files: found.files, bytes: found.excess, skipped: found.skipped, unmeasured: false };
+            Ok(Output { report: Some(report), archive: None })
         })?;
         *results = Some(Results {
             params,
@@ -429,6 +468,7 @@ impl Core {
             pairs: Vec::new(),
             matches: HashMap::new(),
             more_pairs: 0,
+            same_file: 0,
             numbers: HashMap::new(),
             disks,
             volumes: volumes_shown,
@@ -447,20 +487,25 @@ impl Core {
         volumes: &HashMap<String, Arc<dyn Volume>>,
         disks: &HashMap<String, String>,
         job: &JobContext,
-    ) -> Result<OpReport> {
+    ) -> Result<Found> {
         // Starting before the results are in place would lose them.
         drop(lock(&self.duplicates.results));
         for location in volumes.keys() {
             let is_fit = self.scan(location).is_some_and(|scan| {
                 let tree = read(&scan.tree);
-                let is_recent = now_ms() - tree.info().finished_at < SCAN_AGE_MS;
-                tree.has_sizes()
-                    && is_recent
-                    && params.places.iter().all(|p| p.location != *location || tree.is_read(&p.path))
+                tree.has_sizes() && now_ms() - tree.info().finished_at < SCAN_AGE_MS
             });
             if !is_fit {
                 job.task.set_current(title_of(location));
                 self.jobs.wait(self.start_scan(location)?, &job.task)?;
+            }
+        }
+        for place in &params.places {
+            // Created since the scan.
+            let is_new = self.scan(&place.location).is_some_and(|s| read(&s.tree).lookup(&place.path).is_none());
+            if is_new && let Some(parent) = place.path.parent() {
+                let name = place.path.file_name().map(str::to_owned);
+                self.refresh_above(&place.location, parent, name, &job.task);
             }
         }
         let options = Params { min_size: params.min_size, across: params.across };
@@ -489,17 +534,34 @@ impl Core {
         let place =
             |(id, v): (&String, &Arc<dyn Volume>)| (id.clone(), Place { volume: v.clone(), disk: disks[id].clone() });
         let places = volumes.iter().map(place).collect();
-        let found = dups::search(&candidates, &places, &self.duplicates.hashes, &job.task, &|group| {
-            let mut results = lock(&self.duplicates.results);
-            let Some(r) = results.as_mut().filter(|r| r.search == search) else { return };
-            r.groups.push(group);
-            if r.arranged.elapsed() > REFRESH.max(r.cost * 20) {
-                r.arrange(self);
-                drop(results);
-                (self.duplicates.changed)();
-            }
-        })?;
-        Ok(OpReport { files: found.files, bytes: found.excess, skipped: found.skipped, unmeasured: false })
+        // Dropped at the end of the search, whatever its end is.
+        let (end, ended) = mpsc::channel::<()>();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                while ended.recv_timeout(TICK) == Err(RecvTimeoutError::Timeout) {
+                    self.show_progress(search);
+                }
+            });
+            let _end = end;
+            dups::search(&candidates, &places, &self.duplicates.hashes, &job.task, &|group| {
+                let mut results = lock(&self.duplicates.results);
+                if let Some(r) = results.as_mut().filter(|r| r.search == search) {
+                    r.groups.push(group);
+                }
+            })
+        })
+    }
+
+    /// Shows the groups that were found since the last time.
+    fn show_progress(&self, search: u64) {
+        let mut results = lock(&self.duplicates.results);
+        let Some(r) = results.as_mut().filter(|r| r.search == search) else { return };
+        let is_time = r.order.is_empty() || r.arranged.elapsed() > REFRESH.max(r.cost * 20);
+        if r.groups.len() > r.order.len() && is_time {
+            r.arrange(self);
+            drop(results);
+            (self.duplicates.changed)();
+        }
     }
 
     pub fn set_aside(self: &Arc<Self>, request: &SetAsideRequest) -> Result<u64> {
@@ -525,7 +587,13 @@ impl Core {
                 r.arrange(core);
             }
             (core.duplicates.changed)();
-            core.end_aside(done)
+            let output = core.end_aside(done);
+            // Now that the scan is up to date, for the number of files in each folder.
+            if let Some(r) = lock(&core.duplicates.results).as_mut() {
+                r.arrange(core);
+            }
+            (core.duplicates.changed)();
+            output
         })
     }
 
@@ -568,6 +636,18 @@ impl Core {
         })
     }
 
+    /// Brings the scan up to date for a folder that it may not know yet: then the first one above
+    /// that it knows is read. The folder of what is aside is always read whole.
+    fn refresh_above(&self, location: &str, mut dir: RelPath, mut name: Option<String>, task: &Task) {
+        let is_known = |d: &RelPath| self.scan(location).is_none_or(|s| read(&s.tree).names(d).is_some());
+        while dir.file_name() == Some(ASIDE_FOLDER) || !is_known(&dir) {
+            let Some(parent) = dir.parent() else { break };
+            name = dir.file_name().map(str::to_owned);
+            dir = parent;
+        }
+        self.refresh(location, &dir, name.as_slice(), &task.child());
+    }
+
     /// Also after a cancellation: what was done must be seen.
     fn end_aside(self: &Arc<Self>, done: Outcome) -> Result<Output> {
         let mut touched: BTreeMap<(String, RelPath), BTreeSet<String>> = BTreeMap::new();
@@ -578,19 +658,15 @@ impl Core {
             }
         }
         for (location, dir) in done.changed {
-            // A folder that the scan does not know, or the one of what is aside: read whole,
-            // from the first folder above that is known.
-            let is_known = |d: &RelPath| self.scan(&location).is_none_or(|s| read(&s.tree).children(d).is_some());
-            let (mut dir, mut name) = (dir, None);
-            while dir.file_name() == Some(ASIDE_FOLDER) || !is_known(&dir) {
-                let Some(parent) = dir.parent() else { break };
-                name = dir.file_name().map(str::to_owned);
-                dir = parent;
-            }
-            touched.entry((location, dir)).or_default().extend(name);
+            touched.entry((location, dir)).or_default();
         }
         for ((location, dir), names) in touched {
-            self.refresh(&location, &dir, &names.into_iter().collect::<Vec<_>>(), &Task::new());
+            let names: Vec<String> = names.into_iter().collect();
+            if names.is_empty() {
+                self.refresh_above(&location, dir, None, &Task::new());
+            } else {
+                self.refresh(&location, &dir, &names, &Task::new());
+            }
         }
         self.refresh_spaces();
         match done.error {
@@ -615,6 +691,7 @@ mod tests {
             pairs: Vec::new(),
             matches: pairs.into_iter().enumerate().map(|(i, p)| (i as u32, p.matches)).collect(),
             more_pairs: 0,
+            same_file: 0,
             numbers: HashMap::new(),
             disks: HashMap::from([("one".into(), "disk1".into()), ("two".into(), "disk2".into())]),
             volumes: HashMap::new(),

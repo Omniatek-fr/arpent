@@ -203,6 +203,14 @@ fn from_duplicates_to_free_space() {
         Some(ErrorCode::NotFound)
     );
     fs::remove_file(share.join("photos/copy.jpg")).unwrap();
+    // Created since the scan.
+    fs::create_dir_all(share.join("new/deep")).unwrap();
+    for name in ["new/deep/1", "new/deep/2"] {
+        fs::write(share.join(name), "n".repeat(5000)).unwrap();
+    }
+    assert_eq!(wait(&core, core.start_duplicates(params("new/deep")).unwrap()).state, JobState::Done);
+    assert_eq!(core.duplicates().unwrap().groups, 1);
+    fs::remove_dir_all(share.join("new")).unwrap();
 
     let found = search();
     let request = SetAsideRequest::Pair { search: found.search, pair: found.pairs[0].id, side: PairSide::B };
@@ -214,6 +222,12 @@ fn from_duplicates_to_free_space() {
     assert_eq!((report.files, report.skipped[0].reason.code), (1, ErrorCode::NoOtherCopy));
     assert!(share.join(batch.folder).join("old/pc/photos/b.jpg").exists());
     assert!(share.join("photos/2019/a.jpg").exists() && share.join("alone/c.jpg").exists());
+
+    // Nothing of a forgotten server stays.
+    let hashes = || fs::read_dir(home.path().join("data/hashes")).map_or(0, |d| d.count());
+    assert_eq!(hashes(), 1);
+    core.forget_server(&server.id).unwrap();
+    assert!(core.duplicates().is_none() && hashes() == 0);
 }
 
 /// Two shares that lead to the same folder must not make a move delete the only copy.
