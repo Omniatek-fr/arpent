@@ -8,7 +8,7 @@
   import { api } from '../lib/backend';
   import { app } from '../lib/state/app.svelte';
   import { drag } from '../lib/state/drag.svelte';
-  import { duplicates, usable } from '../lib/state/duplicates.svelte';
+  import { duplicates, isAside, usable } from '../lib/state/duplicates.svelte';
   import { explorer } from '../lib/state/explorer.svelte';
   import { menu, type MenuEntry } from '../lib/state/menu.svelte';
   import ErrorText from './ErrorText.svelte';
@@ -95,8 +95,9 @@
       );
     }
     // For the selected folders, or for the open one when nothing is selected.
-    const folders = item ? explorer.items.filter((i) => i.kind === 'dir' && i.addressable).map((i) => i.target) : [here()];
-    if (folders.length && folders.length === Math.max(1, explorer.items.length))
+    const onlyFolders = explorer.items.every((i) => i.kind === 'dir' && i.addressable);
+    const folders = (item ? explorer.items.map((i) => i.target) : [here()]).filter((f) => !isAside(f));
+    if (onlyFolders && folders.length)
       entries.push({ label: t.dup.here, icon: 'duplicates', disabled: !usable(place) || !!explorer.error, run: () => duplicates.find(folders) });
     entries.push({ label: createLabel, icon: 'folderPlus', keys: 'Ctrl+Shift+N', disabled: !allowed.create, run: newFolder });
     if (item) entries.push(null, { label: t.delete, icon: 'trash', keys: i18n.lang === 'fr' ? 'Suppr' : 'Del', danger: true, disabled: !allowed.remove, run: () => askDelete() });

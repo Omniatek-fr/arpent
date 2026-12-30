@@ -15,7 +15,7 @@
   {#each duplicates.groups as g (g.id)}
     {const checked = $derived(duplicates.checkedIn(g))}
     {const title = $derived(shown(nameOf(g.copies[0]!.path)))}
-    <li class="group" data-row="">
+    <li class="group" data-row="" data-anchor={keyOf(g.copies[0]!)}>
       <div class="head">
         <h3 class="cut name">{title}</h3>
         <span class="muted">{t.dup.copies(i18n.number(g.count))}, {t.dup.each(i18n.bytes(g.size))}</span>
@@ -24,7 +24,7 @@
       <ul>
         {#each g.copies as c, i (keyOf(c))}
           {const on = $derived(checked.includes(i))}
-          {const last = $derived(!on && checked.length === g.copies.length - 1)}
+          {const last = $derived(!on && checked.length === g.count - 1)}
           {const locked = $derived(!!app.location(c.location)?.readOnly)}
           <li class="copy">
             <label title={last ? t.dup.lastCopy : locked ? t.dup.readOnly : fullPath(c)}>
@@ -36,7 +36,7 @@
             <button class="tool" title={t.showInFolder} aria-label={t.dup.showFile(fullPath(c))} onclick={() => explorer.show(c.location, c.path)}><Icon name="folder" size={14} /></button>
           </li>
         {/each}
-        {#if g.count > g.copies.length}<li class="muted">{t.dup.moreCopies(i18n.number(g.count - g.copies.length))}</li>{/if}
+        {#if g.count > g.copies.length}<li class="rest muted">{t.dup.moreCopies(i18n.number(g.count - g.copies.length), g.count - g.copies.length === 1)}</li>{/if}
       </ul>
     </li>
   {/each}
@@ -59,6 +59,7 @@
   .copy:hover { background: var(--wash-weak); }
   label { flex: 1; min-width: 0; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 112px; align-items: center; gap: 10px; min-height: 28px; padding-left: 16px; }
   input { margin: 0; accent-color: var(--accent); }
+  .rest { padding: 4px 0 4px 40px; font-size: 12px; }
   .where { margin-left: 8px; font-size: 12px; }
   small, .date { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
   .date { text-align: right; }

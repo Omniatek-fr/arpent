@@ -1,4 +1,4 @@
-import type { AsideBatch, Copy, DuplicateGroup, DuplicatePair, DuplicateParams, DuplicateResults, Job, Location, MatchedFile, SetAsideRequest, Side, Target } from '../api';
+import type { AsideBatch, Copy, DuplicateGroup, DuplicatePair, DuplicateParams, DuplicateResults, Job, Location, MatchedFile, ScanInfo, SetAsideRequest, Side, Target } from '../api';
 import { api, toApiError } from '../backend';
 import { i18n } from '../i18n/index.svelte';
 import { isWithin, nameOf, shown } from '../paths';
@@ -7,11 +7,20 @@ import { app } from './app.svelte';
 import type { MenuEntry } from './menu.svelte';
 
 export const PAGE = 100;
+/** The engine cuts every answer there. */
+const LIMIT = 1000;
+/** Smallest sizes offered in the form. */
+export const SIZES = [1e6, 10e6, 100e6, 1e9];
+/** A search scans again the places whose scan is older. */
+const SCAN_AGE = 86_400_000;
+export const ASIDE_FOLDER = 'Arpent-duplicates';
 /** Results are read again at most this often while a search goes on. */
 const REST = 400;
 
 export const keyOf = ({ location, path }: Target) => `${location}\0${path}`;
 export const pairKey = (p: DuplicatePair) => `${keyOf(p.a)}\0${keyOf(p.b)}`;
+/** Inside the folder of what was set aside, which is never searched. */
+export const isAside = ({ path }: Target) => isWithin(path, ASIDE_FOLDER);
 export const oneFolder = (p: DuplicatePair) => keyOf(p.a) === keyOf(p.b);
 
 /** Several servers can have a share with the same name. */
@@ -31,11 +40,30 @@ export function usable(l: Location | undefined): boolean {
   return !server || (server.state === 'connected' && !(server.access === 'guest' && !l.space));
 }
 
+/** The search scans this location first, although it was already scanned. */
+export const isOld = (scan: ScanInfo) => i18n.now - scan.finishedAt >= SCAN_AGE;
+
+/** Reads `count` items, or fewer if there are no more, in as many answers as needed. */
+async function pages<T>(count: number, read: (from: number, count: number) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  while (out.length < count) {
+    const next = await read(out.length, Math.min(LIMIT, count - out.length));
+    if (!next.length) break;
+    out.push(...next);
+  }
+  return out;
+}
+
+/** Each side is still the same folder, or one above or below it, and the other is not. */
+function sameSides(before: DuplicatePair, now: DuplicatePair): boolean {
+  if (pairKey(before) === pairKey(now)) return true;
+  const near = (x: Side, y: Side) => x.location === y.location && (isWithin(x.path, y.path) || isWithin(y.path, x.path));
+  return near(before.a, now.a) && near(before.b, now.b) && !(near(before.a, now.b) && near(before.b, now.a));
+}
+
 interface Opened {
-  key: string; search: number; files: MatchedFile[];
-  /** Files of the pair when they were read. */
-  total: number;
-  loading: boolean;
+  /** As it was when `files` were read. */
+  pair: DuplicatePair; search: number; files: MatchedFile[]; loading: boolean;
 }
 interface OpenBatch { id: string; files: { path: string; size: number }[]; loading: boolean }
 
@@ -66,6 +94,8 @@ class Duplicates {
   results = $state.raw<DuplicateResults | null>(null);
   /** All that was found was set aside. */
   cleared = $state(false);
+  /** Files were put back since: the results do not show them. */
+  restored = $state(false);
   #more = $state.raw<DuplicateGroup[]>([]);
   groups = $derived([...(this.results?.top ?? []), ...this.#more]);
   loadingGroups = $state(false);
@@ -79,7 +109,9 @@ class Duplicates {
   /** Scroll position, kept while another screen is open. */
   scroll = 0;
 
-  job = $derived(app.jobs.find((j) => j.kind === 'duplicates' && j.id === this.results?.job));
+  /** The last search that ended: its error and its unreadable files stay when its line is dismissed. */
+  #ended = $state.raw<Job | null>(null);
+  job = $derived([...app.jobs, this.#ended].find((j) => j?.kind === 'duplicates' && j.id === this.results?.job) ?? null);
   searching = $derived(this.results?.state === 'running' || app.running.some((j) => j.kind === 'duplicates'));
   #acting = $derived(app.running.some((j) => ['setAside', 'restoreAside', 'emptyAside'].includes(j.kind)));
   /** Why nothing can be set aside, put back or emptied for now. */
@@ -91,6 +123,8 @@ class Duplicates {
   /** Batches whose folder was not found. */
   missing = $state.raw<ReadonlySet<string>>(new Set());
   #operations = new Map<number, string>();
+  /** The screen has to show what was set aside. */
+  seeking = $state(false);
 
   #shown = false;
   #stale = true;
@@ -113,10 +147,15 @@ class Duplicates {
     else this.#stale = true;
   }
   #afterJob(job: Job) {
-    if (job.kind === 'duplicates') return this.#changed();
+    if (job.kind === 'duplicates') {
+      this.#ended = job;
+      return this.#changed();
+    }
     if (job.kind !== 'setAside' && job.kind !== 'restoreAside' && job.kind !== 'emptyAside') return;
     const batch = this.#operations.get(job.id);
     if (batch && job.error?.code === 'notFound') this.#miss(batch, true);
+    // Even an operation that stopped may have put files back.
+    if (job.kind === 'restoreAside' && job.error?.code !== 'notFound' && job.report?.files !== 0) this.restored = true;
     this.#operations.delete(job.id);
     this.#changed();
     void this.readBatches();
@@ -144,26 +183,33 @@ class Duplicates {
     let opened = before;
     if (results) {
       // What the user had unfolded stays unfolded.
-      const count = this.#more.length;
-      if (count && results.groups > results.top.length)
-        more = await this.#orNothing(api.duplicateGroups(results.search, results.top.length, count));
-      const pair = before && results.pairs.find((p) => pairKey(p) === before.key);
+      const { search, top } = results;
+      const count = this.#more.length && Math.min(this.#more.length, results.groups - top.length);
+      const groups = await this.#orNothing(pages(count, (from, n) => api.duplicateGroups(search, top.length + from, n)));
+      const known = new Set(top.map((g) => g.id));
+      more = groups.filter((g) => !known.has(g.id) && known.add(g.id));
+      const pair = before && this.#samePair(before, results);
       if (!pair) opened = null;
-      else if (pair.files !== before.total || results.search !== before.search) {
-        const files = await this.#orNothing(api.pairFiles(results.search, pair.id, 0, Math.max(PAGE, before.files.length)));
-        opened = { key: before.key, search: results.search, files, total: pair.files, loading: false };
+      else if (search !== before.search || pair.rows !== before.pair.rows || pairKey(pair) !== pairKey(before.pair)) {
+        const wanted = Math.min(pair.rows, Math.max(PAGE, before.files.length));
+        const files = await this.#orNothing(pages(wanted, (from, n) => api.pairFiles(search, pair.id, from, n)));
+        opened = { pair, search, files, loading: false };
       }
-      const known = new Set(results.top.map((g) => g.id));
-      more = more.filter((g) => !known.has(g.id));
-      const seen = new Set<string>();
-      results.pairs = results.pairs.filter((p) => !seen.has(pairKey(p)) && seen.add(pairKey(p)));
     }
     this.cleared = !!results && !results.groups && (this.cleared || (this.results?.job === results.job && !!this.results.groups));
     this.results = results;
     this.#more = more;
-    if (this.opened === before) this.opened = opened;
-    else this.#wanted = true;
+    if (this.opened === before) {
+      if (before && opened && !sameSides(before.pair, opened.pair)) this.keep = null;
+      this.opened = opened;
+    } else this.#wanted = true;
     this.ready = true;
+  }
+  /** A pair keeps its number during a search, while its folders may still change. */
+  #samePair({ pair, search }: Opened, results: DuplicateResults): DuplicatePair | undefined {
+    if (search === results.search) return results.pairs.find((p) => p.id === pair.id);
+    const swapped = pairKey({ ...pair, a: pair.b, b: pair.a });
+    return results.pairs.find((p) => pairKey(p) === pairKey(pair) || pairKey(p) === swapped);
   }
   /** The results changed between two questions: another reading is on its way. */
   async #orNothing<T>(answer: Promise<T[]>): Promise<T[]> {
@@ -210,7 +256,7 @@ class Duplicates {
     const again = params === this.results?.params;
     const job = await app.attempt(() => api.startDuplicates(params), i18n.t.dup.title);
     if (job !== undefined) {
-      this.cleared = false;
+      this.cleared = this.restored = false;
       if (!again) {
         this.#checked = new Set();
         this.opened = null;
@@ -228,27 +274,29 @@ class Duplicates {
   }
 
   // --- By folders ---
+  isOpen(pair: DuplicatePair): boolean {
+    return this.opened?.pair.id === pair.id && this.opened.search === this.results?.search;
+  }
   async open(pair: DuplicatePair) {
-    const key = pairKey(pair);
     this.keep = null;
-    if (this.opened?.key === key) {
+    if (this.isOpen(pair)) {
       this.opened = null;
       return;
     }
-    this.opened = { key, search: this.results!.search, files: [], total: pair.files, loading: true };
-    await this.#nextFiles(pair);
+    this.opened = { pair, search: this.results!.search, files: [], loading: true };
+    await this.#nextFiles();
   }
-  async moreFiles(pair: DuplicatePair) {
+  async moreFiles() {
     if (!this.opened || this.opened.loading) return;
     this.opened = { ...this.opened, loading: true };
-    await this.#nextFiles(pair);
+    await this.#nextFiles();
   }
-  async #nextFiles(pair: DuplicatePair) {
+  async #nextFiles() {
     const before = this.opened!;
-    const next = await this.#onResults(() => api.pairFiles(before.search, pair.id, before.files.length, PAGE));
+    const next = await this.#onResults(() => api.pairFiles(before.search, before.pair.id, before.files.length, PAGE));
     if (this.opened === before) this.opened = { ...before, files: [...before.files, ...(next ?? [])], loading: false };
     // The results were read meanwhile, and left this page aside.
-    else if (this.opened?.key === before.key && this.opened.loading) this.opened = { ...this.opened, loading: false };
+    else if (this.opened?.pair.id === before.pair.id && this.opened.loading) this.opened = { ...this.opened, loading: false };
   }
 
   // --- By files ---
@@ -263,17 +311,18 @@ class Duplicates {
     }
     this.loadingGroups = false;
   }
-  /** Positions of the checked copies. Never all of them: one always stays. */
+  /** Positions of the checked copies. Never all of them: one always stays, here or among those
+   *  that are not listed. */
   checkedIn(group: DuplicateGroup): number[] {
     if (!this.#checked.size) return [];
     const at = group.copies.flatMap((c, i) => (this.#checked.has(keyOf(c)) ? [i] : []));
-    return at.length < group.copies.length ? at : [];
+    return at.length < group.count ? at : [];
   }
   check(group: DuplicateGroup, copy: Copy, on: boolean) {
     // From what is seen as checked, so that nothing hidden comes back.
     const next = new Set(this.#checked);
     const seen = new Set(this.checkedIn(group).map((i) => keyOf(group.copies[i]!)));
-    if (on && !seen.has(keyOf(copy)) && seen.size >= group.copies.length - 1) return;
+    if (on && !seen.has(keyOf(copy)) && seen.size >= group.count - 1) return;
     for (const c of group.copies) if (!seen.has(keyOf(c))) next.delete(keyOf(c));
     if (on) next.add(keyOf(copy));
     else next.delete(keyOf(copy));
@@ -317,11 +366,18 @@ class Duplicates {
     this.batches = batches;
     const open = this.openBatch;
     if (!open) return;
-    if (!batches.some((b) => b.id === open.id)) this.openBatch = null;
+    const batch = batches.find((b) => b.id === open.id);
+    if (!batch) this.openBatch = null;
     else {
-      const files = await app.attempt(() => api.asideFiles(open.id, 0, Math.max(PAGE, open.files.length)));
+      const wanted = Math.min(batch.files, Math.max(PAGE, open.files.length));
+      const files = await app.attempt(() => pages(wanted, (from, n) => api.asideFiles(open.id, from, n)));
       if (files && this.openBatch === open) this.openBatch = { ...open, files, loading: false };
     }
+  }
+  /** Opens the screen on what was set aside. */
+  showAside() {
+    this.seeking = true;
+    app.go({ screen: 'duplicates' });
   }
   async showBatch(id: string) {
     if (this.openBatch?.id === id) {

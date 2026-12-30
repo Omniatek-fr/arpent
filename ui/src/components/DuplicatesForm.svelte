@@ -3,25 +3,28 @@
   import { i18n } from '../lib/i18n/index.svelte';
   import { shown } from '../lib/paths';
   import { app } from '../lib/state/app.svelte';
-  import { duplicates, fullPath, keyOf, usable } from '../lib/state/duplicates.svelte';
+  import { duplicates, fullPath, isOld, keyOf, SIZES, usable } from '../lib/state/duplicates.svelte';
   import Icon from './Icon.svelte';
 
   const t = $derived(i18n.t);
-  const SIZES = [1e6, 10e6, 100e6, 1e9];
   const connected = $derived(app.servers.filter((s) => s.state === 'connected' && s.shares.length));
   const chosen = $derived(duplicates.places.length);
   const reason = $derived(!chosen ? t.dup.noPlace : duplicates.blocked);
 </script>
 
+{#snippet age(id: string)}
+  {const scan = $derived(app.scans[id])}
+  <small class="scan">{!scan ? t.dup.neverScanned : isOld(scan) ? t.dup.scannedLong(i18n.age(scan.finishedAt)) : t.scannedAgo(i18n.age(scan.finishedAt))}</small>
+{/snippet}
+
 {#snippet place(l: Location)}
   {const ok = $derived(usable(l))}
-  {const scan = $derived(app.scans[l.id])}
   <li>
     <label class={{ off: !ok }}>
       <input type="checkbox" disabled={!ok} checked={ok && duplicates.chosen.has(keyOf({ location: l.id, path: '' }))} onchange={(e) => duplicates.choose({ location: l.id, path: '' }, e.currentTarget.checked)} />
       <Icon name={l.kind === 'removable' ? 'usb' : l.kind === 'fixed' ? 'disk' : 'share'} />
       <span class="cut"><span class="name">{shown(l.label)}</span> <small class="name">{shown(l.address)}{l.readOnly ? `, ${t.readOnly.toLowerCase()}` : ''}</small></span>
-      <small class="scan">{!ok ? t.signInNeeded : scan ? t.scannedAgo(i18n.age(scan.finishedAt)) : t.dup.neverScanned}</small>
+      {#if ok}{@render age(l.id)}{:else}<small class="scan">{t.signInNeeded}</small>{/if}
     </label>
   </li>
 {/snippet}
@@ -42,7 +45,7 @@
           <li>
             <label>
               <input type="checkbox" checked={duplicates.chosen.has(keyOf(f))} onchange={(e) => duplicates.choose(f, e.currentTarget.checked)} />
-              <Icon name="folder" /><span class="cut name" title={fullPath(f)}>{fullPath(f)}</span>
+              <Icon name="folder" /><span class="cut name" title={fullPath(f)}>{fullPath(f)}</span>{@render age(f.location)}
             </label>
           </li>
         {/each}

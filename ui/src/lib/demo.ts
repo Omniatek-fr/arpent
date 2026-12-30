@@ -4,7 +4,8 @@
 // half-way. ?slow: the content of a folder takes a while to come. ?links=stop: no link opens.
 // ?update=direct, password, page or offline: a new version, and how it can be installed.
 // ?duplicates=stop: the first search fails half-way. ?duplicates=unplugged: the files set
-// aside are out of reach.
+// aside are out of reach. ?duplicates=many: a file with too many copies to be shown by folders,
+// and files seen by two paths.
 import type {
   Api, ApiError, ArchiveReport, AsideBatch, Category, CategoryStat, Conflict, Copy, DuplicateGroup, DuplicatePair, DuplicateParams,
   Entry, EntryKind, ErrorCode, FileHit, Job, JobKind, Location, OpReport, Part, ScanInfo, Server, SetAsideRequest, Settings, Shelf,
@@ -171,8 +172,12 @@ function buildData(): Node {
     ...['2019', '2020'].map((year) => cloneNode(under(root, `Photos/${year}`))),
     dir('Unsorted', Array.from({ length: 45 }, (_, i) => file(`DSC_${1200 + i}.jpg`, (5 + (i % 7)) * MB, 1200 + i)), 900),
   ], 700)]);
+  if (options.get('duplicates') === 'many') {
+    const video = file('presentation.mp4', 50 * MB, 200);
+    addTo(root, 'Projects', [dir('Clients', Array.from({ length: 13 }, (_, i) => dir(`Client ${two(i + 1)}`, [cloneNode(video)], 200)), 200)]);
+  }
   const coast = 'Photos/2022/2022-03 Coast';
-  addTo(root, coast, ['IMG_4000.raw', 'IMG_4001.raw', 'IMG_4002.raw'].map((n) => cloneNode(under(root, `${coast}/${n}`), n.replace('.', ' (2).'))));
+  addTo(root, coast, ['IMG_4000', 'IMG_4001', 'IMG_4002'].flatMap((n) => [2, 3].map((i) => cloneNode(under(root, `${coast}/${n}.raw`), `${n} (${i}).raw`))));
   return root;
 }
 
@@ -358,6 +363,8 @@ interface Work {
   open?: boolean;
   /** The second half reads everything back; the total of bytes counts both. */
   verify?: boolean;
+  /** Name of what the job waits for; its time starts when there is nothing any more. */
+  hold?: () => string | null;
   /** Changes the progress, or stops the job with an error. */
   step?: (job: Job, whole: number) => void;
   finish: (job: Job) => void;
@@ -371,7 +378,7 @@ function run(kind: JobKind, title: string, location: string, work: Work): number
   };
   jobs.set(id, job);
   const names = work.names ?? [];
-  const start = performance.now();
+  let start = performance.now();
   const timer = setInterval(() => {
     if (job.state !== 'running') return clearInterval(timer);
     const whole = Math.min(1, (performance.now() - start) / (work.seconds * 1000));
@@ -381,6 +388,12 @@ function run(kind: JobKind, title: string, location: string, work: Work): number
     job.progress.filesDone = Math.round(work.files * part);
     job.progress.current = names[Math.min(names.length - 1, Math.floor(part * names.length))] ?? '';
     try {
+      const awaited = work.hold?.() ?? null;
+      if (awaited !== null) {
+        start = performance.now();
+        job.progress = { bytesDone: 0, bytesTotal: 0, filesDone: 0, filesTotal: 0, current: awaited };
+        return emitJob(job);
+      }
       work.step?.(job, whole);
       if (whole >= 1) {
         job.state = 'done';
@@ -420,6 +433,12 @@ const unreadableIn = (node: Node, path: string): Skipped[] =>
 // --- Duplicates --------------------------------------------------------------------
 
 const ASIDE = 'Arpent-duplicates';
+/** Files with more copies give no pair. */
+const MAX_COPIES = 8;
+/** Items in one answer, and copies in one answer for groups. */
+const LIMIT = 1000;
+const COPIES_LIMIT = 2000;
+const cut = <T>(all: T[], from: number, count: number) => all.slice(from, from + Math.min(count, LIMIT));
 interface Group extends DuplicateGroup { key: string }
 interface Search {
   params: DuplicateParams; id: number; job: Job; found: Group[];
@@ -464,6 +483,7 @@ interface FoundPair extends DuplicatePair { matches: [Group, number, number][] }
 function pairsOf({ found, pairs: ids, params }: Search): FoundPair[] {
   const by = new Map<string, FoundPair>();
   for (const g of found) {
+    if (g.copies.length > MAX_COPIES) continue;
     g.copies.forEach((a, i) => g.copies.slice(i + 1).forEach((b, k) => {
       let [x, y] = [parentOf(a.path), parentOf(b.path)];
       const same = a.location === b.location && x === y;
@@ -475,20 +495,27 @@ function pairsOf({ found, pairs: ids, params }: Search): FoundPair[] {
       const key = [first.location, first.path, second.location, second.path].join('\0');
       if (!ids.has(key)) ids.set(key, ids.size + 1);
       const pair = by.get(key) ?? {
-        id: ids.get(key)!, a: first, b: second, files: 0, bytes: 0, filesInA: null, filesInB: null, matches: [],
+        id: ids.get(key)!, a: first, b: second, files: 0, bytes: 0, filesInA: null, filesInB: null, allInA: null, allInB: null, rows: 0, matches: [],
         program: [first, second].some((s) => /^(Applications|System)(\/|$)/.test(s.path)),
         acrossDisks: diskOf(first.location) !== diskOf(second.location),
       };
-      pair.files++;
-      pair.bytes += g.size;
+      // Side by side, each copy goes; in two folders, a file counts once whatever its copies.
+      if (same || pair.matches.at(-1)?.[0] !== g) {
+        pair.files++;
+        pair.bytes += g.size;
+      }
+      pair.rows++;
       pair.matches.push(swap ? [g, i + 1 + k, i] : [g, i, i + 1 + k]);
       by.set(key, pair);
     }));
   }
-  const count = ({ location, path }: Target) =>
-    [...walk(find(location, path), path)].filter(([n]) => n.kind === 'file' && n.size >= params.minSize).length;
+  const count = ({ location, path }: Target, least: number) =>
+    [...walk(find(location, path), path)].filter(([n]) => n.kind === 'file' && n.size >= least).length;
   const sorted = [...by.values()].sort((a, b) => b.bytes - a.bytes);
-  for (const p of sorted) [p.filesInA, p.filesInB] = [count(p.a), count(p.b)];
+  for (const p of sorted) {
+    [p.filesInA, p.filesInB] = [count(p.a, params.minSize), count(p.b, params.minSize)];
+    [p.allInA, p.allInB] = [count(p.a, 0), count(p.b, 0)];
+  }
   return sorted;
 }
 const current = (id: number): Search => {
@@ -501,6 +528,13 @@ const pairIn = (s: Search, id: number): FoundPair => {
   return pair;
 };
 const plain = ({ id, size, copies }: Group): DuplicateGroup => ({ id, size, count: copies.length, copies: copies.slice(0, 100) });
+/** A page can be shorter than asked when the groups have many copies. */
+const groupPage = (found: Group[], from: number, count: number) => {
+  let copies = 0;
+  const page = cut(found, from, count).map(plain);
+  const end = page.findIndex((g) => (copies += g.copies.length) > COPIES_LIMIT);
+  return page.slice(0, end < 0 ? undefined : Math.max(1, end));
+};
 /** The copies that go, each with one that stays. */
 function movesOf(request: SetAsideRequest) {
   const s = current(request.search);
@@ -683,6 +717,8 @@ export const demoApi: Api = {
 
   async startScan(id) {
     const location = need(id);
+    const running = [...jobs.values()].find((j) => j.state === 'running' && j.kind === 'scan' && j.location === id);
+    if (running) return running.id;
     const root = tree(id);
     const names = [...walk(root, '')].filter(([n]) => n.children).map(([, p]) => p);
     return run('scan', location.label, id, {
@@ -871,25 +907,23 @@ export const demoApi: Api = {
     const all = groupsIn(params);
     const found = all.filter((g) => compared.has(g.key));
     const fresh = all.filter((g) => !compared.has(g.key));
-    const toScan = [...new Set(params.places.map((p) => p.location))].filter((id) => !scannedAt.has(id));
+    const toScan = [...new Set(params.places.map((p) => p.location))].filter((id) => (scannedAt.get(id) ?? 0) < Date.now() - DAY);
     const files = fresh.reduce((a, g) => a + g.copies.length, 0);
     const bytes = fresh.reduce((a, g) => a + g.copies.length * g.size, 0);
-    const scanTime = toScan.length * 1.5;
-    const seconds = scanTime + 1 + (all.length ? (6 * fresh.length) / all.length : 0);
-    const roots = toScan.map(tree);
     let shown = 0;
+    let scan: Job | undefined;
     const id = run('duplicates', params.places.map((p) => nameOf(p.path) || need(p.location).label).join(', '), params.places[0]!.location, {
-      bytes, files, seconds, open: scanTime > 0,
-      step: (job, whole) => {
-        const time = whole * seconds;
-        if (time < scanTime) {
-          const part = time / scanTime;
-          const all = roots.reduce((a, r) => ({ files: a.files + r.files, bytes: a.bytes + r.total }), { files: 0, bytes: 0 });
-          job.progress = { bytesDone: Math.round(all.bytes * part), bytesTotal: 0, filesDone: Math.round(all.files * part), filesTotal: 0, current: '' };
-          return;
-        }
-        for (const l of toScan) scannedAt.set(l, scannedAt.get(l) ?? Date.now());
-        const part = (time - scanTime) / (seconds - scanTime);
+      bytes, files, seconds: 1 + (all.length ? (6 * fresh.length) / all.length : 0), open: toScan.length > 0,
+      // Each scan is an operation of its own: a pause leaves it alone.
+      hold: () => {
+        if (scan?.error) throw scan.error;
+        if (scan?.state === 'running') return scan.title;
+        const next = toScan.shift();
+        if (!next) return null;
+        void demoApi.startScan(next).then((id) => (scan = jobs.get(id)));
+        return need(next).label;
+      },
+      step: (job, part) => {
         const upTo = Math.floor(fresh.length * part);
         for (const g of fresh.slice(shown, upTo)) {
           compared.add(g.key);
@@ -924,16 +958,17 @@ export const demoApi: Api = {
       params, search: id, job: job.id, state: job.state === 'running' ? 'running' : job.state === 'done' ? 'complete' : 'stopped',
       groups: found.length, files: found.reduce((a, g) => a + g.copies.length, 0), excess: found.reduce((a, g) => a + gain(g), 0),
       pairs: pairs.slice(0, 500).map(({ matches: _, ...p }) => p), morePairs: Math.max(0, pairs.length - 500),
-      top: found.slice(0, 200).map(plain),
+      unpaired: found.filter((g) => g.copies.length > MAX_COPIES).length, sameFile: options.get('duplicates') === 'many' ? 12 : 0,
+      top: groupPage(found, 0, 200),
     });
   },
   async duplicateGroups(id, from, count) {
     await wait(120);
-    return copyOf(current(id).found.slice(from, from + count).map(plain));
+    return copyOf(groupPage(current(id).found, from, count));
   },
   async pairFiles(id, pair, from, count) {
     await wait(120);
-    return copyOf(pairIn(current(id), pair).matches.slice(from, from + count)
+    return copyOf(cut(pairIn(current(id), pair).matches, from, count)
       .map(([g, a, b]) => ({ group: g.id, size: g.size, a: g.copies[a]!, b: g.copies[b]! })));
   },
   async planSetAside(request) {
@@ -977,6 +1012,7 @@ export const demoApi: Api = {
         asides = [...made.values(), ...asides];
         s.found = s.found.filter((g) => g.copies.length > 1);
         s.id = ++searches;
+        s.pairs = new Map();
         job.report = report;
         emitDuplicates();
       },
@@ -987,7 +1023,7 @@ export const demoApi: Api = {
   },
   async asideFiles(id, from, count) {
     await wait(100);
-    return asideOf(id, false).items.slice(from, from + count).map(({ path, size }) => ({ path, size }));
+    return cut(asideOf(id, false).items, from, count).map(({ path, size }) => ({ path, size }));
   },
   async restoreAside(id) {
     return runAside('restoreAside', id, ({ path }, location, from) => {

@@ -232,10 +232,14 @@ try {
   await button('Put everything back').click();
   await main.getByRole('heading', { name: 'Set aside' }).waitFor({ state: 'detached' });
 
+  // What was put back is not in the results: a button searches again.
+  await main.getByText('Files were put back: search again to see them.').waitFor();
+  await button('Search again').click();
+  await main.getByText('Files were put back').waitFor({ state: 'detached' });
+  await pair.waitFor();
+
   // By files: the last copy cannot be checked. What was read before the pause and since
   // is not read again.
-  await button('New search').click();
-  await button('Find duplicates').click();
   await main.getByRole('tab', { name: 'By files' }).click();
   await button('Pause').waitFor({ state: 'detached' });
   const boxes = main.locator('.group').first().getByRole('checkbox');
@@ -249,6 +253,28 @@ try {
   await dialog.getByText('Permanently delete this file?').waitFor();
   await dialog.getByRole('button', { name: 'Delete permanently' }).click();
   await button('Empty…').waitFor({ state: 'detached' });
+
+  // Three copies of each file in one folder: every extra copy is announced and listed. Then
+  // the disk is unplugged: the list forgets the files only after a question.
+  await page.goto(`${url}?duplicates=unplugged`);
+  await place('Data').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Find duplicates here' }).click();
+  await button('Find duplicates').click();
+  await button('Pause').click({ trial: true });
+  await button('Pause').waitFor({ state: 'detached' });
+  await main.getByRole('button', { name: /^2022-03 Coast.* 6 extra copies/ }).click();
+  await main.getByRole('cell', { name: /\([23]\)\.raw$/ }).nth(5).waitFor();
+  await button('Set aside…').click();
+  await dialog.getByText('Set 6 files aside?').waitFor();
+  await dialog.getByRole('button', { name: 'Set aside' }).click();
+  await button('Put everything back').click();
+  const forget = button('Remove from the list…');
+  await forget.click();
+  await dialog.getByText('Arpent will no longer be able to put these 6 files back').waitFor();
+  await page.keyboard.press('Escape');
+  await forget.click();
+  await dialog.getByRole('button', { name: 'Remove from the list' }).click();
+  await main.getByRole('heading', { name: 'Set aside' }).waitFor({ state: 'detached' });
 
   assert.deepEqual(problems, []);
   console.log('smoke: ok');

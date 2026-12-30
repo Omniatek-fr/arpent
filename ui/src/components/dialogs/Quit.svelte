@@ -6,6 +6,9 @@
 
   let { running }: { running: number } = $props();
   const t = $derived(i18n.t);
+  const searching = $derived(app.running.some((j) => j.kind === 'duplicates'));
+  /** Reading only, with the scan that a search waits for: there is no unfinished file. */
+  const onlySearch = $derived(searching && app.running.every((j) => j.kind === 'duplicates' || j.kind === 'scan'));
   let leaving = $state(false);
   async function submit() {
     leaving = true;
@@ -15,7 +18,8 @@
 </script>
 
 <Dialog title={t.quitTitle} onsubmit={submit} width={440}>
-  <p>{t.quitBody(running)}</p>
+  <p>{onlySearch ? t.quitSearch : t.quitBody(running)}</p>
+  {#if searching}<p>{t.quitSearchAgain}</p>{/if}
   {#snippet actions()}
     <button type="button" class="btn" data-first onclick={() => app.close()}>{t.quitStay}</button>
     <button class="btn danger" disabled={leaving}>{t.quitGo}</button>
