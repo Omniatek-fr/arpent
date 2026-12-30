@@ -98,8 +98,8 @@ export async function rename(row: Row, newName: string) {
   if (!done || !staying(open)) return;
   if (app.clipboard?.items.some((i) => i.target.location === target.location && isWithin(i.target.path, target.path))) app.clipboard = null;
   const path = join(parentOf(row.path), newName);
+  // Another row may have been chosen meanwhile: that click is what ended the typing.
   explorer.renamed(row.path, path);
-  explorer.selectOnly(path);
   await explorer.reload();
 }
 /** Starts typing a new name in the row of the selected item. */

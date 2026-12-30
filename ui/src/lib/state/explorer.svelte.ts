@@ -1,7 +1,7 @@
 import type { ApiError, Entry } from '../api';
 import { api, toApiError } from '../backend';
 import { i18n } from '../i18n/index.svelte';
-import { isWithin, join, nameOf, parentOf } from '../paths';
+import { isWithin, join, nameOf, parentOf, shown } from '../paths';
 import { app, type Item } from './app.svelte';
 
 export type SortKey = 'name' | 'size' | 'files' | 'modified';
@@ -164,7 +164,7 @@ class Explorer {
     this.#select = null;
     // Not chosen by the user: the panels show the folder that opens.
     if (select) this.selectOnly(select, path);
-    await this.#load(false);
+    await this.#load(false, select);
   }
   /** Reads again, and keeps the selected rows that still exist. */
   refresh() {
@@ -173,7 +173,7 @@ class Explorer {
   reload(): Promise<void> {
     return this.#load(true);
   }
-  async #load(again: boolean) {
+  async #load(again: boolean, select: string | null = null) {
     const request = ++this.#request;
     const { location, path } = this;
     // A refresh during the first reading leaves nothing to show either.
@@ -198,7 +198,46 @@ class Explorer {
     }
     this.version++;
     if (this.tree) await this.#fill(this.entries, path);
-    if (request === this.#request) this.#prune();
+    if (request !== this.#request) return;
+    this.#prune();
+    if (again) await this.#recheck();
+    else if (select) this.#reveal(select);
+  }
+  /** What a panel picked has no row that would tell that it is gone. */
+  async #recheck() {
+    const { location, picked } = this;
+    const kept = this.#kept;
+    const exists = async (path: string) => {
+      if (!path || path === this.path || this.#index.has(path)) return true;
+      const parent = parentOf(path);
+      const same = (e: Entry) => e.addressable && e.name === nameOf(path);
+      if (parent === this.path || this.#branches.get(parent)?.entries) return this.entriesOf(parent).some(same);
+      try {
+        return (await api.list({ location, path: parent })).some(same);
+      } catch (e) {
+        // Without an answer, nothing says that it is gone.
+        return toApiError(e).code !== 'notFound';
+      }
+    };
+    const unchanged = () => location === this.location && picked === this.picked && kept === this.#kept;
+    if (picked && !(await exists(picked.target.path))) {
+      let above = parentOf(picked.target.path);
+      while (above && !(await exists(above))) above = parentOf(above);
+      if (unchanged()) this.look(isWithin(above, this.path) ? above : this.path);
+    } else if (kept !== null && !(await exists(kept))) {
+      let above = parentOf(kept);
+      while (above && !(await exists(above))) above = parentOf(above);
+      if (unchanged()) this.#kept = isWithin(above, this.path) && above !== this.path ? above : null;
+    }
+  }
+  /** A hidden item was asked for: it has no row, but stays the current item. */
+  #reveal(path: string) {
+    if (this.#index.has(path) || parentOf(path) !== this.path) return;
+    const entry = this.entries.find((e) => e.addressable && e.name === nameOf(path));
+    if (!entry) return;
+    this.clear();
+    this.picked = { target: { location: this.location, path }, name: entry.name, kind: entry.kind, size: weight(entry), addressable: true };
+    app.inform(i18n.t.isHidden(shown(entry.name)));
   }
   /** Drops from the selection what is no longer in the table. */
   #prune() {
@@ -303,6 +342,13 @@ class Explorer {
     const parent = parentOf(from);
     this.opened = new Set([...this.opened].map(move));
     if (this.#kept !== null) this.#kept = move(this.#kept);
+    this.selection = new Set([...this.selection].map(move));
+    if (this.focused !== null) this.focused = move(this.focused);
+    if (this.#anchor !== null) this.#anchor = move(this.#anchor);
+    if (this.picked) {
+      const { target } = this.picked;
+      this.picked = { ...this.picked, name: nameOf(move(target.path)), target: { ...target, path: move(target.path) } };
+    }
     if (parent === this.path) this.entries = change(this.entries);
     this.#branches = new Map([...this.#branches].map(([p, b]) => [move(p), p === parent && b.entries ? { ...b, entries: change(b.entries) } : b]));
   }
@@ -351,10 +397,17 @@ class Explorer {
   }
   /** From a panel: an item of the table selects its row, any other is picked apart. */
   pick(item: Item, kept: string | null = null) {
+    // A panel can still show another disk for a moment.
+    if (item.target.location !== this.location) return;
     if (this.#index.has(item.target.path)) return this.selectOnly(item.target.path, kept);
     this.clear();
     this.picked = item;
     this.#kept = kept;
+  }
+  /** Shows a folder in the panels, with nothing selected. */
+  look(path: string) {
+    this.clear();
+    if (path !== this.path) this.#kept = path;
   }
   /** Shows a folder in the panels. */
   view(path: string) {

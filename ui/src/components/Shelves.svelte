@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   // One folder seen as a cabinet: a shelf for each item, as thick as the item is big.
   import type { Category, Contents, Part, Shelf, Target } from '../lib/api';
   import { BOARD, childHolding, thicknesses } from '../lib/cabinet';
@@ -118,9 +119,8 @@
     explorer.pick(itemOf(s));
   }
   function menuOn(s: Shelf | undefined, x: number, y: number) {
-    if (!s || s.grouped) {
-      if (target.path !== explorer.viewed || target.path === explorer.path) explorer.clear();
-    } else if (!marks.get(s.path)) explorer.pick(itemOf(s), target.path);
+    if (!s || s.grouped) explorer.look(target.path);
+    else if (!marks.get(s.path)) explorer.pick(itemOf(s), target.path);
     openMenu(x, y);
   }
 
@@ -140,6 +140,12 @@
     if (y < scroller.scrollTop) scroller.scrollTop = i ? y : 0;
     else if (tops[i + 1]! + TOP > scroller.scrollTop + room) scroller.scrollTop = Math.min(y, tops[i + 1]! + TOP - room);
   }
+  /** What the keyboard outlines is what Delete, Cut, Copy and Rename act on. */
+  function outline() {
+    const shelf = shelves[at];
+    if (shelf && !shelf.grouped) explorer.pick(itemOf(shelf), target.path);
+    else explorer.look(target.path);
+  }
   function onkeydown(e: KeyboardEvent) {
     if (e.altKey || e.metaKey || (e.ctrlKey && e.key !== 'Enter')) return;
     const page = () => shelfAt(tops[Math.max(0, at)]! + scroller.clientHeight * 0.9);
@@ -151,6 +157,7 @@
     if (e.key in next) {
       at = Math.min(shelves.length - 1, Math.max(0, next[e.key]!()));
       reveal(at);
+      outline();
     } else if (e.key === 'Enter' && shelf && !shelf.grouped) {
       if (e.ctrlKey || shelf.kind !== 'dir') void openItem(itemOf(shelf));
       else go(shelf);
@@ -167,9 +174,11 @@
     e.preventDefault();
     e.stopPropagation();
   }
-  $effect(() => {
-    if (focus) scroller.focus({ preventScroll: true });
+  onMount(() => {
     if (at >= 0) reveal(at);
+    if (!focus) return;
+    scroller.focus({ preventScroll: true });
+    if (at >= 0) outline();
   });
 
   // --- Details under the mouse ---
@@ -311,7 +320,7 @@
   .thing {
     flex: 0 1 0; min-width: 2px; overflow: hidden; border-radius: 2px 2px 0 0;
     background: linear-gradient(var(--shine), transparent 1px), color-mix(in oklab, var(--tone) var(--tint), var(--thing-base));
-    font-size: 12px;
+    color: var(--on-cat); font-size: 12px;
   }
   .thing.others { background: color-mix(in oklab, var(--lift) var(--rest), transparent); }
   .thing.off { background: color-mix(in oklab, var(--ink) 6%, transparent); color: var(--ink-2); }

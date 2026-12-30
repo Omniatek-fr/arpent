@@ -10,8 +10,9 @@
   let { onpick }: { onpick: (category: Category) => void } = $props();
   const t = $derived(i18n.t);
   const follow = new Follow(async (target) => (await api.categories(target)).filter((c) => c.files > 0).sort((a, b) => b.bytes - a.bytes));
-  const stats = $derived(follow.answer?.value ?? null);
-  const error = $derived(follow.answer?.error);
+  const answer = $derived(follow.answer?.target.location === explorer.location ? follow.answer : null);
+  const stats = $derived(answer?.value ?? null);
+  const error = $derived(answer?.error);
 
   $effect(() => {
     void explorer.version;

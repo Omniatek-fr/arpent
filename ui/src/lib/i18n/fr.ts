@@ -149,6 +149,7 @@ export const fr = {
   colours: 'Couleurs de l’armoire',
   byShade: 'Nuances',
   byTypeColour: 'Types de fichiers',
+  isHidden: (name: string) => `${name} est un élément caché. Pour le voir dans la liste, affichez les fichiers cachés dans les réglages.`,
   legend: 'Types de fichiers',
   scanTitle: 'Voir ce qui prend de la place',
   scanBody: "L’analyse lit la taille de tous les dossiers de cet emplacement. Vous obtenez une armoire avec une étagère par élément, les plus gros fichiers et la répartition par type. Aucun fichier n’est modifié.",

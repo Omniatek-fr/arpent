@@ -64,8 +64,12 @@
   }
 
   // --- Mouse ---
-  function press(e: PointerEvent, { id }: Row) {
-    if ((e.target as HTMLElement).closest('input, .twist')) return;
+  function press(e: PointerEvent, row: Row) {
+    const { id } = row;
+    const on = e.target as HTMLElement;
+    if (on.closest('input')) return;
+    // The arrow only opens; any other button on it is meant for the row.
+    if (e.button === 0 && explorer.canOpen(row) && on.closest('.twist')) return;
     const kept = explorer.selection.has(id);
     if (e.button === 2) {
       if (!kept) explorer.selectOnly(id);
@@ -225,7 +229,7 @@
             m.preventDefault();
             grid.focus({ preventScroll: true });
           }}
-          ondblclick={(m) => !(m.target as HTMLElement).closest('input, .twist') && openItem(explorer.itemOf(line))}
+          ondblclick={(m) => !(m.target as HTMLElement).closest(explorer.canOpen(line) ? 'input, .twist' : 'input') && openItem(explorer.itemOf(line))}
         >
           <div class="name-cell" role="gridcell" title={e.addressable ? shown(e.name) : t.notAddressable}>
             {#if explorer.tree}
@@ -251,7 +255,10 @@
           <div class="modified" role="gridcell">{e.modified === null ? '' : i18n.date(e.modified)}</div>
         </div>
       {:else}
-        <div class="note" role="row" aria-rowindex={index + 2} aria-level={line.depth + 1} style:transform="translateY({index * ROW}px)">
+        <div
+          class="note" role="row" tabindex="-1" aria-rowindex={index + 2} aria-level={line.depth + 1} style:transform="translateY({index * ROW}px)"
+          onpointerdown={(p) => !(p.target as HTMLElement).closest('button') && explorer.selectOnly(line.path)}
+        >
           <div class="name-cell muted" role="gridcell">
             <span class="guides" style:width="calc({line.depth} * var(--step))"></span><span class="twist"></span>
             {#if line.why === 'reading'}<span>{t.treeReading}</span>

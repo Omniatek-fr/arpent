@@ -30,7 +30,8 @@
     void explorer.version;
     if (scan) follow.ask({ location: explorer.location, path: explorer.viewed });
   });
-  const answer = $derived(follow.answer);
+  // The shelves of the disk that was open before must not stay within reach.
+  const answer = $derived(follow.answer?.target.location === explorer.location ? follow.answer : null);
   const target = $derived(answer?.target ?? { location: explorer.location, path: explorer.viewed });
   const above = $derived({ location: target.location, path: parentOf(target.path) });
 

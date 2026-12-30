@@ -14,6 +14,7 @@
   import type { Category, Contents } from '../lib/api';
   import { i18n } from '../lib/i18n/index.svelte';
   import { parentOf } from '../lib/paths';
+  import { goAbove } from '../lib/state/actions.svelte';
   import type { Answer } from '../lib/state/follow.svelte';
   import Icon from './Icon.svelte';
   import ScanGap from './ScanGap.svelte';
@@ -72,6 +73,16 @@
     const below = Math.max(0, height - shelf.top - shelf.height);
     return { duration, easing: ease, css: (_: number, left: number) => `clip-path: inset(${above * left}px ${20 * left}px ${below * left}px)` };
   }
+  /** Without shelves, the layer itself keeps the keyboard, to be able to go back up. */
+  const hold = (l: Layer) => (node: HTMLElement) => {
+    if (l.focus) node.focus({ preventScroll: true });
+  };
+  function up(e: KeyboardEvent, l: Layer) {
+    if (e.target !== e.currentTarget || (e.key !== 'ArrowLeft' && e.key !== 'Backspace')) return;
+    goAbove(l.answer.target);
+    e.preventDefault();
+    e.stopPropagation();
+  }
   /** The former content stays behind the new one while it appears. */
   const leave = (_: HTMLElement) => ({ duration, css: () => '' });
 
@@ -84,8 +95,11 @@
   <div class="area" bind:this={area}>
     {#each layer ? [layer] : [] as l (l.key)}
       <div class="layer" in:enter out:leave>
-        {#if l.answer.error}<ScanGap error={l.answer.error} />
-        {:else if !l.answer.value?.shelves.length}<p class="muted empty">{t.scanEmpty}</p>
+        {#if l.answer.error || !l.answer.value?.shelves.length}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+          <div class="bare" role="group" tabindex="0" {@attach hold(l)} onkeydown={(e) => up(e, l)}>
+            {#if l.answer.error}<ScanGap error={l.answer.error} />{:else}<p class="muted empty">{t.scanEmpty}</p>{/if}
+          </div>
         {:else}
           <Shelves
             target={l.answer.target} contents={l.answer.value} {byType} {only} cameFrom={l.cameFrom} focus={l.focus} {openMenu}
@@ -128,5 +142,7 @@
   .legend button { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: var(--radius); background: none; font-size: 12px; white-space: nowrap; color: var(--ink-2); }
   .legend button:hover { background: var(--hover); color: var(--ink); }
   .legend [aria-pressed='true'] { border-color: var(--accent); background: var(--wash); color: var(--ink); }
+  .bare { height: 100%; }
+  .bare:focus-visible { outline-offset: -2px; }
   .empty { padding: 24px 18px; }
 </style>

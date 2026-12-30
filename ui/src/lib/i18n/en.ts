@@ -147,6 +147,7 @@ export const en: Dict = {
   colours: 'Colours of the cabinet',
   byShade: 'Shades',
   byTypeColour: 'File types',
+  isHidden: (name) => `${name} is a hidden item. To see it in the list, turn on hidden files in the settings.`,
   legend: 'File types',
   scanTitle: 'See what takes the space',
   scanBody: 'The scan reads the size of every folder of this location. You get a cabinet with a shelf for each item, the largest files and the share of each type. No file is changed.',

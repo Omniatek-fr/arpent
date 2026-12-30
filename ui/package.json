@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "smoke": "node e2e/smoke.mjs"
+    "smoke": "node e2e/smoke.mjs && node e2e/targets.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

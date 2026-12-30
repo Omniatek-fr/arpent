@@ -13,10 +13,11 @@
   const t = $derived(i18n.t);
   const COUNT = 200;
   const follow = new Follow((target) => api.topFiles(target, COUNT));
-  const files = $derived(follow.answer?.value ?? null);
-  const error = $derived(follow.answer?.error);
+  const answer = $derived(follow.answer?.target.location === explorer.location ? follow.answer : null);
+  const files = $derived(answer?.value ?? null);
+  const error = $derived(answer?.error);
   /** The folder that this list is about. */
-  const base = $derived(follow.answer?.target ?? { location: explorer.location, path: explorer.viewed });
+  const base = $derived(answer?.target ?? { location: explorer.location, path: explorer.viewed });
   let list = $state<HTMLElement>();
 
   $effect(() => {

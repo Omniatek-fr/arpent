@@ -1,7 +1,7 @@
 // Invented data and simulated jobs, to work on the interface in a browser.
 // Addresses belong to the range reserved for documentation (RFC 5737).
 // ?keyring=off: no system keyring. ?deletion=stop: the first deletion of a source stops
-// half-way. ?links=stop: no link opens.
+// half-way. ?slow: the content of a folder takes a while to come. ?links=stop: no link opens.
 import type {
   Api, ApiError, ArchiveReport, Category, CategoryStat, Conflict, Entry, EntryKind, ErrorCode, FileHit, Job, JobKind,
   Location, OpReport, Part, ScanInfo, Server, Settings, Shelf, Skipped, Space, Target,
@@ -493,6 +493,7 @@ export const demoApi: Api = {
   },
   async contents({ location, path }) {
     scanned(location);
+    if (options.has('slow')) await wait(900);
     const top = find(location, path);
     if (!top.children) throw fail('notFound', 'not a folder', path);
     const part = (n: Node, at: string): Part => {
