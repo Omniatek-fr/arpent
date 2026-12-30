@@ -30,6 +30,7 @@ use std::{
 use tokio::time::{Instant, sleep, timeout};
 use zeroize::Zeroizing;
 
+pub(super) const UNCONFIRMED: &str = "in use elsewhere: the server did not confirm the operation";
 const LIST_BUFFER: u32 = 256 << 10;
 /// Enough for `.`, `..` and a few names.
 const IDS_BUFFER: u32 = 4 << 10;
@@ -739,5 +740,5 @@ async fn until_gone(tree: &Tree, path: &str) -> Result<()> {
         }
         sleep(Duration::from_millis(250)).await;
     }
-    Err(Error::new(ErrorCode::AccessDenied, "in use elsewhere: the server did not confirm the operation"))
+    Err(Error::new(ErrorCode::AccessDenied, UNCONFIRMED))
 }

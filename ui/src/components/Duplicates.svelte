@@ -129,8 +129,8 @@
           {#if duplicates.view === 'folders'}<FolderPairs {results} />{:else}<CopyGroups {results} />{/if}
         </div>
       {:else}
-        <p class="none">{results.state === 'complete' ? t.dup.none : t.dup.noneYet}</p>
-        {#if results.state === 'complete'}<p class="muted">{t.dup.noneHint}</p>{/if}
+        <p class="none">{results.state !== 'complete' ? t.dup.noneYet : duplicates.cleared ? t.dup.noneLeft : t.dup.none}</p>
+        {#if results.state === 'complete'}<p class="muted">{duplicates.cleared ? t.dup.noneLeftHint : t.dup.noneHint}</p>{/if}
       {/if}
     {/if}
   </div>

@@ -64,6 +64,8 @@ class Duplicates {
   /** The first answer came: before that, "no search" is not known. */
   ready = $state(false);
   results = $state.raw<DuplicateResults | null>(null);
+  /** All that was found was set aside. */
+  cleared = $state(false);
   #more = $state.raw<DuplicateGroup[]>([]);
   groups = $derived([...(this.results?.top ?? []), ...this.#more]);
   loadingGroups = $state(false);
@@ -156,6 +158,7 @@ class Duplicates {
       const seen = new Set<string>();
       results.pairs = results.pairs.filter((p) => !seen.has(pairKey(p)) && seen.add(pairKey(p)));
     }
+    this.cleared = !!results && !results.groups && (this.cleared || (this.results?.job === results.job && !!this.results.groups));
     this.results = results;
     this.#more = more;
     if (this.opened === before) this.opened = opened;
@@ -207,6 +210,7 @@ class Duplicates {
     const again = params === this.results?.params;
     const job = await app.attempt(() => api.startDuplicates(params), i18n.t.dup.title);
     if (job !== undefined) {
+      this.cleared = false;
       if (!again) {
         this.#checked = new Set();
         this.opened = null;

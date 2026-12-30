@@ -103,6 +103,10 @@ impl Volume for LocalVolume {
         Ok(entry(path.file_name().unwrap_or_default().to_owned(), true, &meta, || full))
     }
 
+    fn look_again(&self, dir: &RelPath) -> Result<()> {
+        sys::look_again(&self.full(dir)?).map_err(|e| Error::from(e).at(dir))
+    }
+
     fn identity(&self, file: &RelPath) -> Result<Option<u64>> {
         sys::identity(&self.place(file)?).map_err(|e| Error::from(e).at(file))
     }

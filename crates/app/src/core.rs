@@ -68,6 +68,9 @@ pub(crate) struct Scan {
     dirty: AtomicBool,
 }
 
+/// In one folder, before it is read again as a whole.
+const MANY_CHANGES: usize = 500;
+
 /// A folder, and names in it.
 type Change = (RelPath, Vec<String>);
 
@@ -361,35 +364,35 @@ impl Core {
         let Some(scan) = self.scan(location) else { return };
         let result = (|| {
             let volume = self.volume(location)?;
-            let Some(known) = read(&scan.tree).children(dir) else { return Ok(()) };
+            let Some(known) = read(&scan.tree).names(dir) else { return Ok(()) };
             let entries = volume.list(dir)?;
             let present: HashSet<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-            let gone: Vec<String> = known
-                .keys()
-                .cloned()
-                .chain(touched.iter().cloned())
-                .filter(|name| !present.contains(name.as_str()))
-                .collect();
-            for name in gone {
-                write(&scan.tree).remove(&dir.join(&name)?);
-            }
+            let gone: Vec<&String> = known.keys().filter(|name| !present.contains(name.as_str())).collect();
             let touched: HashSet<&str> = touched.iter().map(String::as_str).collect();
-            for e in entries.iter().filter(|e| e.addressable) {
+            let is_stale = |e: &&Entry| {
+                touched.contains(e.name.as_str())
+                    || e.kind != EntryKind::Dir && known.get(&e.name).is_none_or(|bytes| *bytes != e.on_disk)
+            };
+            let stale: Vec<&Entry> = entries.iter().filter(|e| e.addressable).filter(is_stale).collect();
+            // Each change goes through the whole folder: for many of them, reading it again is
+            // much faster.
+            if gone.len() + stale.len() > MANY_CHANGES {
+                let exclude = read(&scan.tree).exclusions().to_vec();
+                let sub = scan::scan(&*volume, dir, &exclude, scan::NETWORK_THREADS, task)?;
+                return write(&scan.tree).insert_subtree(sub);
+            }
+            for name in gone {
+                write(&scan.tree).remove(&dir.join(name)?);
+            }
+            for e in stale {
                 let path = dir.join(&e.name)?;
-                let stale = touched.contains(e.name.as_str())
-                    || match e.kind {
-                        EntryKind::Dir => false,
-                        _ => read(&scan.tree).lookup(&path).is_none_or(|t| t.bytes != e.on_disk),
-                    };
-                if stale {
-                    match scan::scan(&*volume, &path, &[], scan::NETWORK_THREADS, task) {
-                        Ok(sub) => write(&scan.tree).insert_subtree(sub)?,
-                        // Better an unknown size than the one it had before.
-                        Err(e) => {
-                            write(&scan.tree).remove(&path);
-                            if e.code != ErrorCode::Cancelled {
-                                return Err(e);
-                            }
+                match scan::scan(&*volume, &path, &[], scan::NETWORK_THREADS, task) {
+                    Ok(sub) => write(&scan.tree).insert_subtree(sub)?,
+                    // Better an unknown size than the one it had before.
+                    Err(e) => {
+                        write(&scan.tree).remove(&path);
+                        if e.code != ErrorCode::Cancelled {
+                            return Err(e);
                         }
                     }
                 }

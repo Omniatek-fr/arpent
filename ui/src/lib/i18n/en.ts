@@ -370,6 +370,8 @@ export const en: Dict = {
     byFiles: 'By files',
     none: 'No duplicate found.',
     noneYet: 'No duplicate found so far.',
+    noneLeft: 'Nothing left in these results.',
+    noneLeftHint: 'If you put files back, start a new search to see them again.',
     noneHint: 'You can choose a smaller minimum size or other locations.',
     inCommon: (n, one) => `${n} ${one ? 'file' : 'files'} in common`,
     extra: (n, one) => `${n} extra ${one ? 'copy' : 'copies'}`,
@@ -399,6 +401,7 @@ export const en: Dict = {
     showMore: 'Show more',
     reading: 'Reading…',
 
+    moreCopies: (n) => `And ${n} more copies, which stay in place.`,
     copies: (n) => `${n} copies`,
     each: (size) => `${size} each`,
     lastCopy: 'Last copy: it stays in place.',

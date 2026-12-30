@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     Entry, EntryKind, Error, ErrorCode, LocationId, ReadStream, RelPath, Result, Skipped, Task, Volume,
+    fs::is_unconfirmed,
     ops::{OpReport, is_fatal},
 };
 use std::{
@@ -314,10 +315,11 @@ impl SetAside {
             let Some((n, (p, item))) = files.next() else { break Ok(()) };
             let number = first + n;
             task.set_current(p.from.as_str());
-            let result = task.check().and_then(|()| {
-                let keep = open(&item.keep.location).map_err(|e| e.at(&item.keep.path))?;
-                self.move_one(location, volume, &*keep, id, number, &item, folders)
-            });
+            let keep = task.check().and_then(|()| open(&item.keep.location).map_err(|e| e.at(&item.keep.path)));
+            let result = match keep {
+                Ok(keep) => self.move_one(location, volume, &*keep, id, number, &item, folders),
+                Err(e) => self.journal(id, |j| j.gone([number])).and(Err(e)),
+            };
             match result {
                 Ok(Moved::Yes) => {
                     out.report.files += 1;
@@ -342,9 +344,10 @@ impl SetAside {
                     skip(out, &item.from, e)?;
                 }
                 Err(e) => {
-                    // Still aside: only if the disk could not say what happened.
-                    if let Err(e) = skip(out, &item.from, e) {
-                        break Err(e);
+                    // Without the disk, every file would seem to be missing.
+                    let stop = check_present(volume, &folder).and_then(|()| skip(out, &item.from, e));
+                    if stop.is_err() {
+                        break stop;
                     }
                 }
             }
@@ -389,21 +392,26 @@ impl SetAside {
         let kept = ready.map_err(not_moved)?;
 
         if let Err(e) = volume.rename(&item.from, &item.to) {
-            // The answer can be lost after the work was done.
-            match volume.stat(&item.to) {
-                Ok(_) => {}
-                Err(gone) if gone.code == ErrorCode::NotFound => {
-                    if matches!(e.code, ErrorCode::Io | ErrorCode::Unsupported) {
-                        return Ok(Moved::Elsewhere(e));
-                    }
-                    return Err(not_moved(e));
+            // The answer can be lost after the work was done, or before it is.
+            if volume.stat(&item.to).is_err() || volume.stat(&item.from).is_ok() {
+                if is_unconfirmed(&e) || volume.stat(&item.from).is_err() {
+                    return Err(e);
                 }
-                Err(_) => return Err(e),
+                if matches!(e.code, ErrorCode::Io | ErrorCode::Unsupported) {
+                    return Ok(Moved::Elsewhere(e));
+                }
+                return Err(not_moved(e));
             }
+        }
+        // Some servers follow a link to a file, but move the link itself: it can lead nowhere now.
+        if let Err(e) = check_unchanged(volume, &item.to, item.size, item.modified) {
+            volume.rename(&item.to, &item.from).map_err(|_| e.clone())?;
+            return Err(not_moved(e));
         }
 
         // If the copy to keep went away with this one, they were one file.
-        let still_there = keep_volume.stat(&keep).and_then(|now| {
+        let seen = keep_volume.look_again(&keep.parent().unwrap_or_default());
+        let still_there = seen.and_then(|()| keep_volume.stat(&keep)).and_then(|now| {
             if (now.kind, now.size, now.modified) != (kept.kind, kept.size, kept.modified) {
                 return Err(changed(&keep));
             }
@@ -436,6 +444,7 @@ impl SetAside {
             let keep_volume = open(&item.keep.location).map_err(absent)?;
             let keep = RelPath::parse(&item.keep.path)?;
             let aside = volume.stat(&item.to)?;
+            keep_volume.look_again(&keep.parent().unwrap_or_default()).map_err(absent)?;
             let kept = keep_volume.stat(&keep).map_err(absent)?;
             if aside.kind != EntryKind::File || kept.kind != EntryKind::File || kept.size != aside.size {
                 return Err(different(&item.keep));
@@ -475,7 +484,7 @@ impl SetAside {
             let volume = open(&location)?;
             // Another disk can be at the place of the one that holds the files: then none of
             // them is found, and they must not be forgotten.
-            volume.stat(&folder)?;
+            check_present(&*volume, &folder)?;
             volume.check_own_ancestors(&folder)?;
             volume.list_own(&folder)?;
             out.changed.push((location.clone(), folder.parent().unwrap_or_default()));
@@ -489,7 +498,15 @@ impl SetAside {
                 let gone = match &done {
                     Ok(()) => true,
                     Err(e) if e.code == ErrorCode::Cancelled => false,
-                    Err(_) => volume.stat(&item.to).is_err_and(|e| e.code == ErrorCode::NotFound),
+                    Err(e) if is_unconfirmed(e) => false,
+                    Err(_) => {
+                        let gone = volume.stat(&item.to).is_err_and(|e| e.code == ErrorCode::NotFound);
+                        // Without the disk, every file would seem to be missing.
+                        if gone {
+                            check_present(&*volume, &folder)?;
+                        }
+                        gone
+                    }
                 };
                 if gone {
                     self.journal(id, |j| j.gone([*number]))?;
@@ -571,8 +588,13 @@ fn check_unchanged(volume: &dyn Volume, path: &RelPath, size: u64, modified: Opt
     Ok(entry)
 }
 
-/// In doubt, they are: files of two disks can have the same number, but it is most unlikely
-/// that two copies do.
+/// `NotFound` for the folder of a batch: its disk was unplugged, or someone deleted it.
+fn check_present(volume: &dyn Volume, folder: &RelPath) -> Result<()> {
+    volume.stat(folder).map(drop)
+}
+
+/// In doubt, they are: two copies on two disks can have the same number if one disk was cloned
+/// from the other. Nothing distinguishes them from one file seen by two ways.
 fn is_same_file(a: &dyn Volume, path_a: &RelPath, b: &dyn Volume, path_b: &RelPath) -> Result<bool> {
     let (a, b) = (a.identity(path_a)?, b.identity(path_b)?);
     Ok(a.is_some() && a == b)

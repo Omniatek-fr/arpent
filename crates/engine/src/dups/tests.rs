@@ -56,8 +56,12 @@ impl Disk {
         self.search(&HashCache::open(self.home.join("hashes"))).0
     }
     fn search(&self, cache: &HashCache) -> (Vec<Group>, u64) {
+        self.search_in("", cache)
+    }
+    fn search_in(&self, folder: &str, cache: &HashCache) -> (Vec<Group>, u64) {
         let (volume, tree) = (self.volume(), self.tree());
-        let source = Source { location: DISK.into(), volume: &*volume, disk: "d".into(), tree: &tree, folder: p("") };
+        let folder = p(folder);
+        let source = Source { location: DISK.into(), volume: &*volume, disk: "d".into(), tree: &tree, folder };
         let candidates = Candidates::new(&[source], Params { min_size: 1, across: false });
         let places = HashMap::from([(DISK.into(), Place { volume: volume.clone(), disk: "d".into() })]);
         let (groups, task) = (Mutex::new(Vec::new()), Task::new());
@@ -211,51 +215,62 @@ fn a_copy_always_stays() {
     assert!(["a", "b", "c", "e", "f"].iter().all(|f| d.has(f)) && !d.has("Arpent-duplicates"));
 }
 
+/// Calls `before` ahead of each question, and does not tell the numbers of the files.
+#[cfg(unix)]
+struct Mute(LocalVolume, Before);
+#[cfg(unix)]
+type Before = Box<dyn Fn(&str, &RelPath) -> Result<()> + Send + Sync>;
+
+#[cfg(unix)]
+impl Volume for Mute {
+    fn space(&self) -> Result<crate::Space> {
+        self.0.space()
+    }
+    fn list(&self, dir: &RelPath) -> Result<Vec<crate::Entry>> {
+        self.0.list(dir)
+    }
+    fn stat(&self, path: &RelPath) -> Result<crate::Entry> {
+        self.1("stat", path)?;
+        self.0.stat(path)
+    }
+    fn open_read(&self, file: &RelPath) -> Result<Box<dyn crate::ReadStream>> {
+        self.1("open_read", file)?;
+        self.0.open_read(file)
+    }
+    fn create_new(&self, file: &RelPath) -> Result<Box<dyn crate::WriteStream>> {
+        self.0.create_new(file)
+    }
+    fn create_dir(&self, dir: &RelPath) -> Result<()> {
+        self.0.create_dir(dir)
+    }
+    fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()> {
+        self.1("rename", from)?;
+        self.0.rename(from, to)
+    }
+    fn remove_file(&self, file: &RelPath) -> Result<()> {
+        self.1("remove_file", file)?;
+        self.0.remove_file(file)
+    }
+    fn remove_dir(&self, dir: &RelPath) -> Result<()> {
+        self.0.remove_dir(dir)
+    }
+    fn set_modified(&self, path: &RelPath, unix_ms: i64) -> Result<()> {
+        self.0.set_modified(path, unix_ms)
+    }
+    fn windows_names(&self) -> bool {
+        false
+    }
+}
+
 /// Two volumes on one folder, that do not tell the numbers of their files.
 #[cfg(unix)]
 #[test]
 fn one_file_seen_by_two_ways_is_put_back() {
-    struct Mute(LocalVolume);
-    impl Volume for Mute {
-        fn space(&self) -> Result<crate::Space> {
-            self.0.space()
-        }
-        fn list(&self, dir: &RelPath) -> Result<Vec<crate::Entry>> {
-            self.0.list(dir)
-        }
-        fn stat(&self, path: &RelPath) -> Result<crate::Entry> {
-            self.0.stat(path)
-        }
-        fn open_read(&self, file: &RelPath) -> Result<Box<dyn crate::ReadStream>> {
-            self.0.open_read(file)
-        }
-        fn create_new(&self, file: &RelPath) -> Result<Box<dyn crate::WriteStream>> {
-            self.0.create_new(file)
-        }
-        fn create_dir(&self, dir: &RelPath) -> Result<()> {
-            self.0.create_dir(dir)
-        }
-        fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()> {
-            self.0.rename(from, to)
-        }
-        fn remove_file(&self, file: &RelPath) -> Result<()> {
-            self.0.remove_file(file)
-        }
-        fn remove_dir(&self, dir: &RelPath) -> Result<()> {
-            self.0.remove_dir(dir)
-        }
-        fn set_modified(&self, path: &RelPath, unix_ms: i64) -> Result<()> {
-            self.0.set_modified(path, unix_ms)
-        }
-        fn windows_names(&self) -> bool {
-            false
-        }
-    }
     let d = Disk::new(&[("sub/a", "abc")]);
     let modified = d.volume().stat(&p("sub/a")).unwrap().modified;
     let seen = |location: &str, path: &str| FileCopy { location: location.into(), path: path.into(), modified };
     let the_move = Move { size: 3, remove: seen("whole", "sub/a"), keep: seen("part", "a") };
-    let place = |root: &Path| -> Arc<dyn Volume> { Arc::new(Mute(LocalVolume::new(root))) };
+    let place = |root: &Path| -> Arc<dyn Volume> { Arc::new(Mute(LocalVolume::new(root), Box::new(|_, _| Ok(())))) };
     let mute = |l: &str| Ok(place(&if l == "whole" { d.root.clone() } else { d.root.join("sub") }));
     let telling = |l: &str| {
         let root = if l == "whole" { d.root.clone() } else { d.root.join("sub") };
@@ -345,4 +360,86 @@ fn the_folder_is_made_where_it_can_be() {
     rights(0o700);
     assert!(reasons(&out).is_empty());
     assert!(d.has("home/me/Arpent-duplicates/s/x/b"));
+}
+
+/// A disk that disappears in the middle looks like a disk whose files were all deleted.
+#[cfg(unix)]
+#[test]
+fn an_unplugged_disk_loses_nothing() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    let names: Vec<String> = (0..6).map(|n| format!("old/{n}")).collect();
+    for operation in ["set aside", "restore", "empty"] {
+        let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "abc")).collect();
+        files.push(("keep", "abc"));
+        let d = Disk::new(&files);
+        let aside = d.set_aside();
+        let moves: Vec<Move> = names.iter().map(|n| d.the_move(n, "keep")).collect();
+        if operation != "set aside" {
+            aside.set_aside(&d.open(), &moves, 0, "s", &Task::new());
+        }
+        let (root, away) = (d.root.clone(), d.home.join("away"));
+        let left = AtomicU32::new(3);
+        let unplug = move |call: &str, _: &RelPath| {
+            let is_last = call == if operation == "empty" { "remove_file" } else { "rename" };
+            if is_last && left.fetch_sub(1, Relaxed) == 1 {
+                fs::rename(&root, &away).unwrap();
+            }
+            Ok(())
+        };
+        let volume: Arc<dyn Volume> = Arc::new(Mute(LocalVolume::new(&d.root), Box::new(unplug)));
+        let open = |_: &str| Ok(volume.clone());
+        let out = match operation {
+            "set aside" => aside.set_aside(&open, &moves, 0, "s", &Task::new()),
+            "restore" => aside.restore(&open, "s", &Task::new()),
+            _ => aside.empty(&open, "s", &Task::new()),
+        };
+        assert!(out.error.is_some(), "{operation}: {out:?}");
+        fs::rename(d.home.join("away"), &d.root).unwrap();
+        let known: Vec<String> = aside.files("s", 0, 9).unwrap().into_iter().map(|(path, _)| path).collect();
+        for name in &names {
+            let is_aside = d.has(&format!("Arpent-duplicates/s/{name}"));
+            assert!(!is_aside || known.contains(name), "{operation}: {name} is forgotten");
+        }
+        assert!(aside.restore(&d.open(), "s", &Task::new()).error.is_none());
+        assert_eq!(names.iter().filter(|n| d.has(n)).count(), if operation == "empty" { 4 } else { 6 });
+    }
+}
+
+#[test]
+fn a_stop_leaves_an_exact_journal() {
+    let d = Disk::new(&[("a", "abc"), ("b", "abc"), ("c", "abc")]);
+    let (aside, moves) = (d.set_aside(), [d.the_move("b", "a"), d.the_move("c", "a")]);
+    let refused = |_: &str| Err(crate::Error::new(ErrorCode::AuthRequired, "test"));
+    let there = d.open();
+    let calls = std::sync::atomic::AtomicU32::new(0);
+    // The first call is for the files to move, the others for the copy that stays.
+    let open =
+        |l: &str| if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 { there(l) } else { refused(l) };
+    assert_eq!(reasons(&aside.set_aside(&open, &moves, 0, "s", &Task::new())), [ErrorCode::AuthRequired; 2]);
+    assert!(aside.batches().is_empty() && !d.has("Arpent-duplicates"));
+    let task = Task::new();
+    let open = |l: &str| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 4 {
+            task.cancel();
+        }
+        there(l)
+    };
+    assert_eq!(aside.set_aside(&open, &moves, 0, "s", &task).error.unwrap().code, ErrorCode::Cancelled);
+    assert_eq!(aside.batches().first().map_or(0, |b| b.files), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_found_missing_does_not_end_the_search_as_complete() {
+    let d = Disk::new(&[("a", "abc"), ("b", "abc")]);
+    let (volume, tree) = (d.volume(), d.tree());
+    let source = Source { location: DISK.into(), volume: &*volume, disk: "d".into(), tree: &tree, folder: p("") };
+    let candidates = Candidates::new(&[source], Params { min_size: 1, across: false });
+    let places = HashMap::from([(DISK.into(), Place { volume: volume.clone(), disk: "d".into() })]);
+    let run = || search(&candidates, &places, &HashCache::open(d.home.join("h")), &Task::new(), &|_| ());
+    fs::remove_file(d.root.join("a")).unwrap();
+    assert_eq!(run().unwrap().groups, 0);
+    // An empty mount point.
+    fs::remove_file(d.root.join("b")).unwrap();
+    assert_eq!(run().unwrap_err().code, ErrorCode::Unreachable);
 }

@@ -18,8 +18,8 @@
     <li class="group" data-row="">
       <div class="head">
         <h3 class="cut name">{title}</h3>
-        <span class="muted">{t.dup.copies(i18n.number(g.copies.length))}, {t.dup.each(i18n.bytes(g.size))}</span>
-        <b>{t.dup.toGain(i18n.bytes(g.size * (g.copies.length - 1)))}</b>
+        <span class="muted">{t.dup.copies(i18n.number(g.count))}, {t.dup.each(i18n.bytes(g.size))}</span>
+        <b>{t.dup.toGain(i18n.bytes(g.size * (g.count - 1)))}</b>
       </div>
       <ul>
         {#each g.copies as c, i (keyOf(c))}
@@ -36,6 +36,7 @@
             <button class="tool" title={t.showInFolder} aria-label={t.dup.showFile(fullPath(c))} onclick={() => explorer.show(c.location, c.path)}><Icon name="folder" size={14} /></button>
           </li>
         {/each}
+        {#if g.count > g.copies.length}<li class="muted">{t.dup.moreCopies(i18n.number(g.count - g.copies.length))}</li>{/if}
       </ul>
     </li>
   {/each}

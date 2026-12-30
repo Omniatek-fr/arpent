@@ -567,6 +567,9 @@ impl ScanTree {
 }
 
 /// [`RelPath::is_within`] for a path that may hold names that are not addressable.
-fn within(path: &str, dir: &RelPath) -> bool {
+pub(crate) fn within(path: &str, dir: &RelPath) -> bool {
+    if dir.is_root() {
+        return true;
+    }
     path.strip_prefix(dir.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }

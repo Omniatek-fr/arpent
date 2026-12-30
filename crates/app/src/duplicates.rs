@@ -4,7 +4,7 @@ use crate::{
     jobs::{JobContext, JobKind, Output, now_ms},
 };
 use arpent_engine::{
-    Error, ErrorCode, RelPath, Result, Target, Volume,
+    Error, ErrorCode, RelPath, Result, Target, Task, Volume,
     dups::{
         self, ASIDE_FOLDER, Batch, Candidates, FileCopy, Group, HashCache, Move, Outcome, Pair, Params, Place,
         SetAside, Side, Source, looks_like_program, pairs_of,
@@ -25,6 +25,7 @@ use std::{
 
 const PAIRS_SHOWN: usize = 500;
 const GROUPS_SHOWN: usize = 200;
+const COPIES_SHOWN: usize = 100;
 const PAGE: usize = 1000;
 const REFRESH: Duration = Duration::from_secs(2);
 /// An older scan is made again: too many files would be missed.
@@ -58,6 +59,8 @@ pub struct DuplicatePair {
 pub struct DuplicateGroup {
     pub id: u32,
     pub size: u64,
+    pub count: usize,
+    /// The first ones.
     pub copies: Vec<FileCopy>,
 }
 
@@ -173,6 +176,9 @@ impl Duplicates {
 
     pub fn forget_location(&self, location: &str) {
         self.hashes.remove(location);
+        if let Some(r) = lock(&self.results).as_mut() {
+            r.volumes.remove(location);
+        }
     }
 }
 
@@ -241,7 +247,10 @@ impl Results {
     fn shown(&self, ids: &[u32]) -> Vec<DuplicateGroup> {
         let group = |&id: &u32| {
             let g = &self.groups[id as usize];
-            DuplicateGroup { id, size: g.size, copies: g.copies.clone() }
+            {
+                let copies = g.copies.iter().take(COPIES_SHOWN).cloned().collect();
+                DuplicateGroup { id, size: g.size, count: g.copies.len(), copies }
+            }
         };
         ids.iter().map(group).collect()
     }
@@ -444,7 +453,10 @@ impl Core {
         for location in volumes.keys() {
             let is_fit = self.scan(location).is_some_and(|scan| {
                 let tree = read(&scan.tree);
-                tree.has_sizes() && now_ms() - tree.info().finished_at < SCAN_AGE_MS
+                let is_recent = now_ms() - tree.info().finished_at < SCAN_AGE_MS;
+                tree.has_sizes()
+                    && is_recent
+                    && params.places.iter().all(|p| p.location != *location || tree.is_read(&p.path))
             });
             if !is_fit {
                 job.task.set_current(title_of(location));
@@ -459,7 +471,11 @@ impl Core {
             // One lock for each tree: a second one could wait for ever behind a writer.
             let mut trees = HashMap::new();
             for (place, scan) in params.places.iter().zip(&scans) {
-                trees.entry(place.location.as_str()).or_insert_with(|| read(&scan.tree));
+                let tree = trees.entry(place.location.as_str()).or_insert_with(|| read(&scan.tree));
+                if !tree.is_read(&place.path) {
+                    // Also a folder where another disk is mounted: that disk has its own place.
+                    return Err(Error::new(ErrorCode::NotFound, "this folder could not be scanned").at(&place.path));
+                }
             }
             let sources = params.places.iter().map(|place| Source {
                 location: place.location.clone(),
@@ -509,7 +525,7 @@ impl Core {
                 r.arrange(core);
             }
             (core.duplicates.changed)();
-            core.end_aside(done, job)
+            core.end_aside(done)
         })
     }
 
@@ -548,11 +564,12 @@ impl Core {
         self.volume(&batch.location)?.stat(&RelPath::parse(&batch.folder)?)?;
         self.start_alone(kind, batch.folder, batch.location, move |core, job| {
             let done = work(&core.duplicates.aside, &|location| core.volume(location), &id, job);
-            core.end_aside(done, job)
+            core.end_aside(done)
         })
     }
 
-    fn end_aside(self: &Arc<Self>, done: Outcome, job: &JobContext) -> Result<Output> {
+    /// Also after a cancellation: what was done must be seen.
+    fn end_aside(self: &Arc<Self>, done: Outcome) -> Result<Output> {
         let mut touched: BTreeMap<(String, RelPath), BTreeSet<String>> = BTreeMap::new();
         for copy in &done.moved {
             let path = RelPath::parse(&copy.path)?;
@@ -573,7 +590,7 @@ impl Core {
             touched.entry((location, dir)).or_default().extend(name);
         }
         for ((location, dir), names) in touched {
-            self.refresh(&location, &dir, &names.into_iter().collect::<Vec<_>>(), &job.task.child());
+            self.refresh(&location, &dir, &names.into_iter().collect::<Vec<_>>(), &Task::new());
         }
         self.refresh_spaces();
         match done.error {

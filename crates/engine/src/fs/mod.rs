@@ -5,6 +5,11 @@ use std::io::{Read, Seek, Write};
 pub mod local;
 pub mod smb;
 
+/// After such an error, the operation may still take place later on the server.
+pub fn is_unconfirmed(e: &Error) -> bool {
+    e.code == ErrorCode::Unreachable || e.detail == smb::UNCONFIRMED
+}
+
 pub trait ReadStream: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadStream for T {}
 
@@ -50,6 +55,11 @@ pub trait Volume: Send + Sync {
     /// or seen by two ways. `None`: nothing is known.
     fn identity(&self, _file: &RelPath) -> Result<Option<u64>> {
         Ok(None)
+    }
+    /// Forgets what this computer remembers of a folder, if it does. A mounted share can show for
+    /// a while a file that another way to the same folder has just taken away.
+    fn look_again(&self, _dir: &RelPath) -> Result<()> {
+        Ok(())
     }
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>>;
     /// Creates a file. Fails with `AlreadyExists` if the name is taken: replacing is

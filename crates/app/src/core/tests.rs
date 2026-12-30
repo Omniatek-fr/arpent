@@ -155,6 +155,9 @@ fn from_duplicates_to_free_space() {
         fs::write(share.join(path), format!("{}{text}", path.rsplit('/').next().unwrap())).unwrap();
     }
     std::os::unix::fs::symlink("alone", share.join("link")).unwrap();
+    // A link to a file, and a second name: to set them aside would free nothing.
+    std::os::unix::fs::symlink("../alone/c.jpg", share.join("photos/c.jpg")).unwrap();
+    fs::hard_link(share.join("alone/c.jpg"), share.join("old/c.jpg")).unwrap();
     let home = tempfile::tempdir().unwrap();
     let core = new_core(home.path());
     let server = core.servers.add(&samba.address()).unwrap();
@@ -172,7 +175,7 @@ fn from_duplicates_to_free_space() {
     assert_eq!((found.groups, found.pairs.len()), (2, 1), "{found:?}");
     let pair = &found.pairs[0];
     assert_eq!((pair.a.path.as_str(), pair.b.path.as_str(), pair.files), ("photos", "old/pc/photos", 2));
-    assert_eq!((pair.files_in_a, pair.files_in_b), (Some(2), Some(2)));
+    assert_eq!((pair.files_in_a, pair.files_in_b), (Some(3), Some(2)));
 
     let request = SetAsideRequest::Pair { search: found.search, pair: pair.id, side: PairSide::B };
     assert_eq!(core.plan_set_aside(&request).unwrap().files, 2);
@@ -181,12 +184,25 @@ fn from_duplicates_to_free_space() {
     assert_eq!(core.duplicates().unwrap().groups, 0);
     assert_eq!(core.set_aside(&request).unwrap_err().code, ErrorCode::NotFound);
     let files = |path: &str| core.scan(&place).and_then(|s| read(&s.tree).lookup(&at("", path).path)).map(|t| t.files);
-    assert_eq!((files("old"), files("Arpent-duplicates"), files("")), (Some(0), Some(2), Some(6)));
+    assert_eq!((files("old"), files("Arpent-duplicates"), files("")), (Some(1), Some(2), Some(8)));
 
     let batch = core.aside_batches().remove(0);
     assert_eq!(wait(&core, core.restore_aside(batch.id).unwrap()).state, JobState::Done);
-    assert_eq!((files("old"), files("Arpent-duplicates")), (Some(2), None));
+    assert_eq!((files("old"), files("Arpent-duplicates")), (Some(3), None));
     assert!(share.join("old/pc/photos/2019/a.jpg").exists());
+
+    // The link is in the folder to search, and its target is not.
+    fs::create_dir(share.join("other")).unwrap();
+    fs::copy(share.join("alone/c.jpg"), share.join("photos/copy.jpg")).unwrap();
+    let params = |path: &str| DuplicateParams { places: vec![at(&place, path)], min_size: 1000, across: false };
+    wait(&core, core.start_scan(&place).unwrap());
+    assert_eq!(wait(&core, core.start_duplicates(params("photos")).unwrap()).state, JobState::Done);
+    assert_eq!(core.duplicates().unwrap().groups, 0);
+    assert_eq!(
+        wait(&core, core.start_duplicates(params("absent")).unwrap()).error.map(|e| e.code),
+        Some(ErrorCode::NotFound)
+    );
+    fs::remove_file(share.join("photos/copy.jpg")).unwrap();
 
     let found = search();
     let request = SetAsideRequest::Pair { search: found.search, pair: found.pairs[0].id, side: PairSide::B };

@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 /// A file with more copies than this has no pair: it would have too many, and says little
 /// about the folders. It is still in the list of files.
-const MAX_COPIES: usize = 12;
+const MAX_COPIES: usize = 8;
+/// Far more than anybody reads. Once there are so many, only those already seen grow.
+const MAX_PAIRS: usize = 100_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +62,9 @@ pub fn pairs_of(groups: &[Group]) -> Vec<Pair> {
                 let (key, indexes) = if one <= two { ((one, two), (i, j)) } else { ((two, one), (j, i)) };
                 let folders: Vec<&str> = below.split('/').collect();
                 let folders = &folders[..folders.len() - 1];
+                if found.len() >= MAX_PAIRS && !found.contains_key(&key) {
+                    continue;
+                }
                 let pair = found.entry(key).or_insert_with(|| Building {
                     matches: Vec::new(),
                     bytes: 0,

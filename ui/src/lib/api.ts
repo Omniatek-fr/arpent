@@ -147,7 +147,8 @@ export interface DuplicatePair {
   program: boolean;
   acrossDisks: boolean;
 }
-export interface DuplicateGroup { id: number; size: number; copies: Copy[] }
+/** `copies`: the first 100 of `count`. */
+export interface DuplicateGroup { id: number; size: number; count: number; copies: Copy[] }
 export interface DuplicateResults {
   params: DuplicateParams;
   /** Changes with each search and after files were set aside. A call with an older value fails

@@ -373,6 +373,8 @@ export const fr = {
     byFiles: 'Par fichiers',
     none: 'Aucun doublon trouvé.',
     noneYet: 'Aucun doublon trouvé pour le moment.',
+    noneLeft: 'Il ne reste rien dans ces résultats.',
+    noneLeftHint: 'Si vous remettez des fichiers en place, lancez une nouvelle recherche pour les revoir.',
     noneHint: 'Vous pouvez choisir une taille minimale plus petite ou d’autres emplacements.',
     inCommon: (n: string, one: boolean) => `${n} ${one ? 'fichier' : 'fichiers'} en commun`,
     extra: (n: string, one: boolean) => `${n} ${one ? 'copie' : 'copies'} en trop`,
@@ -402,6 +404,7 @@ export const fr = {
     showMore: 'Afficher la suite',
     reading: 'Lecture…',
 
+    moreCopies: (n: string) => `Et ${n} autres exemplaires, qui restent en place.`,
     copies: (n: string) => `${n} exemplaires`,
     each: (size: string) => `${size} chacun`,
     lastCopy: 'Dernier exemplaire\u00a0: il reste en place.',

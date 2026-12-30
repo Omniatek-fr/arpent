@@ -140,6 +140,20 @@ pub fn rename_no_replace(from: &Path, to: &Path, same_but_case: bool) -> io::Res
             return Err(e);
         }
     }
+    // A second name then the end of the first one: unlike a check then a rename, this cannot
+    // replace a file created meanwhile.
+    if !same_file() && fs::symlink_metadata(from)?.is_file() {
+        match fs::hard_link(from, to) {
+            Ok(()) => {
+                return fs::remove_file(from).inspect_err(|_| {
+                    let _ = fs::remove_file(to);
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+            // No hard links here.
+            Err(_) => {}
+        }
+    }
     if fs::symlink_metadata(to).is_ok() && !same_file() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -164,6 +178,34 @@ pub fn on_disk(m: &Metadata, _: impl FnOnce() -> PathBuf) -> u64 {
 
 pub fn hard_link(m: &Metadata) -> Option<(u64, u64)> {
     (m.nlink() > 1).then(|| (m.dev(), m.ino()))
+}
+
+/// An NFS client believes for up to a minute what it saw in a folder, unless it is asked for the
+/// date of this folder in earnest.
+pub fn look_again(dir: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = cstr(dir)?;
+        let mut answer = std::mem::MaybeUninit::<libc::statx>::uninit();
+        // SAFETY: `path` is a valid C string and `answer` has the size that the call expects.
+        let r = unsafe {
+            libc::statx(
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                libc::AT_STATX_FORCE_SYNC,
+                libc::STATX_BASIC_STATS,
+                answer.as_mut_ptr(),
+            )
+        };
+        let e = io::Error::last_os_error();
+        // Before Linux 4.11, or refused by a sandbox.
+        if r != 0 && !matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) {
+            return Err(e);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = dir;
+    Ok(())
 }
 
 pub fn identity(p: &Path) -> io::Result<Option<u64>> {

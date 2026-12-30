@@ -45,6 +45,9 @@ struct File<'a> {
     hashes: Hashes,
 }
 
+/// Paths by location and number.
+type Around = HashMap<(LocationId, u64), Vec<String>>;
+
 struct Search<'a> {
     places: &'a HashMap<LocationId, Place>,
     cache: &'a HashCache,
@@ -54,6 +57,10 @@ struct Search<'a> {
     reading: Mutex<HashMap<&'a str, usize>>,
     released: Condvar,
     saved: Mutex<Instant>,
+    /// Folders that are certainly links, or not, among those seen by several ways.
+    direct: Mutex<HashMap<(LocationId, String), bool>>,
+    /// Locations where a file was missing.
+    missing: Mutex<HashSet<LocationId>>,
 }
 
 /// Calls `on_group` for each group as soon as it is certain, from any thread. The groups with
@@ -82,6 +89,8 @@ pub fn search(
         reading: Mutex::default(),
         released: Condvar::new(),
         saved: Mutex::new(Instant::now()),
+        direct: Mutex::default(),
+        missing: Mutex::default(),
     };
     let next = AtomicUsize::new(0);
     let stop: Mutex<Option<Error>> = Mutex::default();
@@ -101,7 +110,17 @@ pub fn search(
     if let Err(e) = cache.save() {
         log::warn!("hashes not saved: {e}");
     }
-    match stop.into_inner().unwrap_or_else(|e| e.into_inner()) {
+    // Without the disk, every file seems to be deleted.
+    let gone = lock(&search.missing).iter().find_map(|location| {
+        let list = places.get(location)?.volume.list(&RelPath::root());
+        let reason = match list {
+            Ok(entries) if !entries.is_empty() => return None,
+            Ok(_) => "nothing there any more".to_owned(),
+            Err(e) => e.detail,
+        };
+        Some(Error::new(ErrorCode::Unreachable, reason).at(location))
+    });
+    match stop.into_inner().unwrap_or_else(|e| e.into_inner()).or(gone) {
         Some(e) => Err(e),
         None => Ok(search.found.into_inner().unwrap_or_else(|e| e.into_inner())),
     }
@@ -116,23 +135,15 @@ impl<'a> Search<'a> {
             match self.ends(location, path, size) {
                 Ok(Some(file)) => same_ends.entry(file.hashes.ends).or_default().push(file),
                 Ok(None) => self.done(size),
-                Err(e) => self.skip(path, e, size)?,
+                Err(e) => self.skip(location, path, e, size)?,
             }
         }
+        // Numbers of the files around, asked only if they are of use.
+        let mut around = None;
         for files in same_ends.into_values() {
-            let mut numbers = HashSet::new();
-            let mut distinct = Vec::with_capacity(files.len());
-            let alone = files.len() == 1;
-            for file in files {
-                // One file seen by two ways. The numbers of two disks have nothing in common,
-                // but an equal number and an equal content are not a coincidence.
-                let number = if alone { None } else { file.place.volume.identity(&file.path).unwrap_or(None) };
-                if alone || number.is_some_and(|n| !numbers.insert(n)) {
-                    self.done(size);
-                } else {
-                    distinct.push(file);
-                }
-            }
+            let count = files.len();
+            let distinct = if count > 1 { self.distinct(files, &mut around, class) } else { Vec::new() };
+            (distinct.len()..count).for_each(|_| self.done(size));
             if distinct.len() == 1 {
                 self.done(size);
                 continue;
@@ -141,7 +152,7 @@ impl<'a> Search<'a> {
             for file in distinct {
                 match self.content(&file, size) {
                     Ok(hash) => same.entry(hash).or_default().push(file.copy),
-                    Err(e) => self.skip(&file.copy.path, e, size)?,
+                    Err(e) => self.skip(&file.copy.location, &file.copy.path, e, size)?,
                 }
             }
             for mut copies in same.into_values().filter(|c| c.len() > 1) {
@@ -169,17 +180,78 @@ impl<'a> Search<'a> {
         Ok(())
     }
 
+    /// Leaves out what is one file seen by several ways.
+    ///
+    /// Through a link to a folder, both paths can be used: one of them is kept. A link to a file
+    /// and a second name of a file free nothing, and nothing tells which path is the real one:
+    /// all of them are left out.
+    fn distinct(&self, files: Vec<File<'a>>, around: &mut Option<Around>, class: &Class) -> Vec<File<'a>> {
+        let around = around.get_or_insert_with(|| {
+            let mut found = Around::new();
+            // Without an answer in time, a link would only be reported as such later.
+            for (location, path) in class.around.iter().take_while(|_| !self.task.is_cancelled()) {
+                if let Some(number) = RelPath::parse(path).ok().and_then(|p| self.number(location, &p)) {
+                    found.entry((location.clone(), number)).or_default().push(path.clone());
+                }
+            }
+            found
+        });
+        // Whether two names of one file are its name in one folder.
+        let is_same_name = |a: (&LocationId, &RelPath), b: (&LocationId, &RelPath)| {
+            let folder = |(location, path): (&LocationId, &RelPath)| self.number(location, &path.parent()?);
+            a.1.file_name() == b.1.file_name() && folder(a).is_some_and(|n| folder(b) == Some(n))
+        };
+        let mut distinct = Vec::with_capacity(files.len());
+        let mut by_number: HashMap<u64, Vec<File>> = HashMap::new();
+        for file in files {
+            match self.number(&file.copy.location, &file.path) {
+                Some(number) => by_number.entry(number).or_default().push(file),
+                None => distinct.push(file),
+            }
+        }
+        for (number, mut same) in by_number {
+            let first = (&same[0].copy.location, &same[0].path);
+            let inside = same[1..].iter().all(|f| is_same_name(first, (&f.copy.location, &f.path)));
+            let outside = around.get(&(first.0.clone(), number)).into_iter().flatten();
+            if !inside || !outside.filter_map(|p| RelPath::parse(p).ok()).all(|p| is_same_name(first, (first.0, &p))) {
+                continue;
+            }
+            // A path that goes through a link is refused later: another one is better.
+            let direct = if same.len() == 1 { None } else { same.iter().position(|f| self.is_direct(f)) };
+            distinct.push(same.swap_remove(direct.unwrap_or(0)));
+        }
+        distinct
+    }
+
+    fn number(&self, location: &LocationId, path: &RelPath) -> Option<u64> {
+        self.places.get(location)?.volume.identity(path).ok().flatten()
+    }
+
+    fn is_direct(&self, file: &File) -> bool {
+        let dir = file.path.parent().unwrap_or_default();
+        let key = (file.copy.location.clone(), dir.to_string());
+        if let Some(known) = lock(&self.direct).get(&key) {
+            return *known;
+        }
+        let direct = file.place.volume.check_own_ancestors(&dir).is_ok() && file.place.volume.list_own(&dir).is_ok();
+        lock(&self.direct).insert(key, direct);
+        direct
+    }
+
     /// A file that will not be read, or no further.
     fn done(&self, size: u64) {
         self.task.lower_total(size);
         self.task.add_files(1);
     }
 
-    fn skip(&self, path: &str, reason: Error, size: u64) -> Result<()> {
+    fn skip(&self, location: &LocationId, path: &str, reason: Error, size: u64) -> Result<()> {
         if is_fatal(reason.code) {
             return Err(reason);
         }
         self.done(size);
+        if reason.code == ErrorCode::NotFound {
+            lock(&self.missing).insert(location.clone());
+        }
         let mut found = lock(&self.found);
         // Deleted or changed since the scan: nothing to tell.
         if !matches!(reason.code, ErrorCode::NotFound | ErrorCode::FileChanged) && found.skipped.len() < MAX_SKIPPED {

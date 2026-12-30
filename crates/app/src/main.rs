@@ -181,8 +181,8 @@ async fn set_aside(core: Shared<'_>, request: SetAsideRequest) -> Result<u64> {
     away(&core, move |c| c.set_aside(&request)).await
 }
 #[tauri::command]
-fn aside_batches(core: Shared<'_>) -> Vec<Batch> {
-    core.aside_batches()
+async fn aside_batches(core: Shared<'_>) -> Result<Vec<Batch>> {
+    away(&core, |c| Ok(c.aside_batches())).await
 }
 #[tauri::command]
 async fn aside_files(core: Shared<'_>, id: String, from: usize, count: usize) -> Result<Vec<AsideFile>> {

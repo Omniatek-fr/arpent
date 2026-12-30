@@ -1,5 +1,5 @@
 //! The files of a scan, one by one, for the search of duplicates.
-use super::{LINKED, NO_DATE, Node, ScanTree};
+use super::{EXCLUDED, LINKED, NO_DATE, Node, ScanTree, UNREADABLE};
 use crate::{EntryKind, RelPath};
 use std::collections::HashMap;
 
@@ -26,6 +26,23 @@ impl ScanTree {
     /// only the space they take.
     pub fn has_sizes(&self) -> bool {
         self.sized
+    }
+
+    /// Whether the content of this folder was read.
+    pub fn is_read(&self, folder: &RelPath) -> bool {
+        let read = |n: &Node| n.kind == EntryKind::Dir && n.flags & (UNREADABLE | EXCLUDED) == 0;
+        self.find(folder).is_some_and(|i| read(self.node(i)))
+    }
+
+    /// Everything directly in a folder, by name, with the space it takes.
+    pub fn names(&self, folder: &RelPath) -> Option<HashMap<String, u64>> {
+        let dir = self.find(folder)?;
+        Some(self.child_nodes(dir).map(|i| self.node(i)).map(|n| (self.name(n).to_owned(), n.bytes)).collect())
+    }
+
+    /// The folders that were left out of the scan.
+    pub fn exclusions(&self) -> &[RelPath] {
+        &self.exclude
     }
 
     /// Leaves out the files whose deletion would free nothing: those with several names, and

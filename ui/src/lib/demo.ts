@@ -449,7 +449,7 @@ function groupsIn({ places, minSize, across }: DuplicateParams): Group[] {
       if (n.content === undefined || n.size < minSize || isWithin(path, ASIDE) || seen.has(at)) continue;
       seen.add(at);
       const key = across ? String(n.content) : `${n.content}\0${diskOf(location)}`;
-      const group = by.get(key) ?? { id: by.size + 1, key, size: n.size, copies: [] };
+      const group = by.get(key) ?? { id: by.size + 1, key, size: n.size, count: 0, copies: [] };
       group.copies.push({ location, path, modified: n.modified });
       by.set(key, group);
     }
@@ -500,7 +500,7 @@ const pairIn = (s: Search, id: number): FoundPair => {
   if (!pair) throw fail('notFound', `no pair ${id}`);
   return pair;
 };
-const plain = ({ id, size, copies }: Group): DuplicateGroup => ({ id, size, copies });
+const plain = ({ id, size, copies }: Group): DuplicateGroup => ({ id, size, count: copies.length, copies: copies.slice(0, 100) });
 /** The copies that go, each with one that stays. */
 function movesOf(request: SetAsideRequest) {
   const s = current(request.search);

@@ -2,7 +2,7 @@
 use super::ASIDE_FOLDER;
 use crate::{
     LocationId, RelPath, Volume,
-    scan::{Filter, ScanTree},
+    scan::{Filter, KnownFile, ScanTree, within},
 };
 use std::{cmp::Reverse, collections::HashMap};
 
@@ -28,6 +28,9 @@ pub(super) struct Class {
     pub size: u64,
     /// Location and path.
     pub files: Vec<(LocationId, String)>,
+    /// Those of the same locations that are not in the folders to search. One of them can be a
+    /// file to which a link among `files` leads.
+    pub around: Vec<(LocationId, String)>,
 }
 
 /// To give to [`super::search()`]. Holds no scan: these can change during the search.
@@ -75,31 +78,44 @@ impl Candidates {
             })
         };
         let sources: Vec<&Source> = (0..sources.len()).filter(|&i| !is_repeated(i)).map(|i| &sources[i]).collect();
-        let disk = |s: &'_ Source| if params.across { String::new() } else { s.disk.clone() };
-
-        let mut counts: HashMap<(String, u64), u32> = HashMap::new();
+        let mut disks: Vec<&str> = sources.iter().map(|s| s.disk.as_str()).collect();
+        disks.sort_unstable();
+        disks.dedup();
+        let disk = |s: &Source| if params.across { 0 } else { disks.binary_search(&s.disk.as_str()).unwrap_or(0) };
+        let mut counts: Vec<HashMap<u64, u32>> = vec![HashMap::new(); disks.len()];
         for s in &sources {
-            let mut here: HashMap<u64, u32> = HashMap::new();
+            let here = &mut counts[disk(s)];
             filter(s.volume, params.min_size, |f| {
                 s.tree.file_sizes(&s.folder, f, |size| *here.entry(size).or_default() += 1)
             });
-            for (size, count) in here {
-                *counts.entry((disk(s), size)).or_default() += count;
-            }
         }
-        counts.retain(|_, count| *count > 1);
+        counts.iter_mut().for_each(|c| c.retain(|_, count| *count > 1));
 
-        let mut classes: HashMap<(String, u64), Vec<(LocationId, String)>> = HashMap::new();
+        let mut classes: HashMap<(usize, u64), Class> = HashMap::new();
         for s in &sources {
             let disk = disk(s);
-            let wanted = |size| counts.contains_key(&(disk.clone(), size));
+            let mut add = |file: KnownFile, inside: bool| {
+                let class = classes.entry((disk, file.size));
+                let class = class.or_insert_with(|| Class { size: file.size, files: Vec::new(), around: Vec::new() });
+                let list = if inside { &mut class.files } else { &mut class.around };
+                list.push((s.location.clone(), file.path));
+            };
+            let wanted = |size| counts[disk].contains_key(&size);
             filter(s.volume, params.min_size, |f| {
-                s.tree.files_of_size(&s.folder, f, wanted, |file| {
-                    classes.entry((disk.clone(), file.size)).or_default().push((s.location.clone(), file.path));
-                })
+                s.tree.files_of_size(&s.folder, f, wanted, |file| add(file, true));
+                if s.folder != *s.tree.root() {
+                    let is_outside =
+                        |path: &str| !sources.iter().any(|o| o.location == s.location && within(path, &o.folder));
+                    let root = s.tree.root();
+                    s.tree.files_of_size(root, f, wanted, |file| {
+                        if is_outside(&file.path) {
+                            add(file, false);
+                        }
+                    });
+                }
             });
         }
-        let mut classes: Vec<Class> = classes.into_iter().map(|((_, size), files)| Class { size, files }).collect();
+        let mut classes: Vec<Class> = classes.into_values().collect();
         classes.sort_by_cached_key(|c| {
             (Reverse(c.size.saturating_mul(c.files.len() as u64 - 1)), c.files.first().cloned())
         });

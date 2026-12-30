@@ -142,7 +142,14 @@ pub fn identity(p: &Path) -> io::Result<Option<u64>> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(Some(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow)))
+    let number = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
+    // Some network drives do not know.
+    Ok(Some(number).filter(|n| *n != 0 && *n != u64::MAX))
+}
+
+/// Nothing to do: opening a file always asks the server.
+pub fn look_again(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 pub fn can_trash(_: &Path) -> io::Result<bool> {
