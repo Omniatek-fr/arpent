@@ -6,7 +6,7 @@ export type ErrorCode =
   | 'notFound' | 'alreadyExists' | 'accessDenied' | 'authRequired' | 'badCredentials'
   | 'unreachable' | 'noSpace' | 'readOnly' | 'invalidName' | 'notEmpty' | 'intoItself'
   | 'cancelled' | 'unsupported' | 'noTrash' | 'sourceChanged' | 'partlyDeleted' | 'partlyDeletedChanged' | 'verificationFailed'
-  | 'keyringUnavailable' | 'io';
+  | 'busy' | 'updateRefused' | 'keyringUnavailable' | 'io';
 
 /** Every rejected promise carries this. */
 export interface ApiError { code: ErrorCode; detail: string; path: string | null }
@@ -124,11 +124,19 @@ export interface Settings {
   showHidden: boolean; discovery: boolean;
   /** Folders open in place, below their row, instead of replacing the list. */
   tree: boolean;
+  /** Look for a new version once a day. */
+  updates: boolean;
 }
 
 export interface About { version: string }
 /** `components`: the licences of the software that Arpent is built with. */
-export type Link = 'omniatek' | 'source' | 'issues' | 'components';
+export type Link = 'omniatek' | 'source' | 'issues' | 'download' | 'components';
+/** A newer version. `how`: Arpent replaces itself; the same after the password of an
+ *  administrator; or only from the download page. */
+export interface UpdateInfo {
+  version: string; current: string; notes: string; notesFr: string | null;
+  how: 'direct' | 'password' | 'page';
+}
 
 export interface Api {
   localLocations(): Promise<Location[]>;
@@ -173,6 +181,16 @@ export interface Api {
 
   about(): Promise<About>;
   openLink(link: Link): Promise<void>;
+
+  /** Not `asked`: at most once a day, not if the user turned it off or put it off. */
+  checkUpdate(asked: boolean): Promise<UpdateInfo | null>;
+  /** Downloads, checks the signature, installs. Arpent then closes and starts again: this
+   *  only comes back with an error. */
+  installUpdate(): Promise<void>;
+  /** During the download only. */
+  cancelUpdate(): Promise<void>;
+  putOffUpdate(version: string): Promise<void>;
+  onUpdate(callback: (download: { done: number; total: number | null }) => void): () => void;
 
   settings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;

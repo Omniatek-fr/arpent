@@ -102,6 +102,25 @@
       ]],
     ];
   });
+
+  // The answer may come after this dialog was closed.
+  const mine = app.dialog;
+  let checking = $state(false);
+  let checked = $state('');
+  async function check() {
+    checking = true;
+    checked = '';
+    try {
+      const update = await api.checkUpdate(true);
+      if (!update) checked = t.updateNone;
+      else if (app.dialog === mine) app.open({ kind: 'update', update });
+      app.update = null;
+    } catch (e) {
+      const { code } = toApiError(e);
+      checked = code === 'unreachable' ? t.updateOffline : t.errors[code];
+    }
+    checking = false;
+  }
 </script>
 
 {#snippet factList(items: { title: string; text: string }[])}
@@ -185,6 +204,10 @@
             <div>
               <h3>Arpent</h3>
               <p class="version">{version ? h.version(version) : '\u00a0'}</p>
+              <p class="update" role="status">
+                <button type="button" class="link" disabled={checking} onclick={check}>{checking ? t.updateChecking : t.updateCheck}</button>
+                {#if checked}<span class="muted">{checked}</span>{/if}
+              </p>
               <p class="made">{h.madeBy}</p>
               <p class="muted">© 2026 Omniatek</p>
               <button type="button" class="btn" title={h.siteHint} onclick={() => open('omniatek', h.site)}>{h.site}<Icon name="external" size={14} /></button>
@@ -209,6 +232,7 @@
 </Dialog>
 
 <style>
+  .update { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .help { display: grid; grid-template: minmax(0, 1fr) auto / 236px minmax(0, 1fr); height: min(620px, 100vh - 150px); border-top: 1px solid var(--line); }
   .list { display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; overflow: auto; background: var(--plane); border-right: 1px solid var(--line); }
   [role='tab'] { flex: none; min-height: 32px; padding: 4px 12px; border: 0; border-radius: var(--radius); background: none; text-align: left; }

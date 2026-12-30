@@ -4,11 +4,13 @@ mod core;
 mod jobs;
 mod opened;
 mod servers;
+mod updates;
 
 use crate::{
     core::{Core, Folders, ListedEntry, LocatedScanInfo, TransferKind},
     jobs::Job,
     servers::{Credentials, Server},
+    updates::{UpdateInfo, Updates},
 };
 use arpent_engine::{
     Error, ErrorCode, Location, Result, Target,
@@ -166,6 +168,7 @@ enum Link {
     Omniatek,
     Source,
     Issues,
+    Download,
     Components,
 }
 
@@ -177,6 +180,7 @@ fn open_link(app: AppHandle, link: Link) -> Result<()> {
         Link::Omniatek => app.opener().open_url("https://omniatek.fr", None::<&str>),
         Link::Source => app.opener().open_url(SOURCE, None::<&str>),
         Link::Issues => app.opener().open_url(format!("{SOURCE}/issues"), None::<&str>),
+        Link::Download => app.opener().open_url(format!("{SOURCE}/releases/latest"), None::<&str>),
         Link::Components => {
             let file = app.path().resolve("THIRD-PARTY-LICENSES.txt", tauri::path::BaseDirectory::Resource);
             let file = file.map_err(|e| failed(e.to_string()))?;
@@ -193,6 +197,27 @@ fn settings(core: Shared<'_>) -> Settings {
 #[tauri::command]
 async fn save_settings(core: Shared<'_>, settings: Settings) -> Result<()> {
     away(&core, move |c| c.servers.save_settings(settings)).await
+}
+#[tauri::command]
+async fn check_update(
+    app: AppHandle,
+    core: Shared<'_>,
+    updates: State<'_, Updates>,
+    asked: bool,
+) -> Result<Option<UpdateInfo>> {
+    updates.check(&app, &core, asked).await
+}
+#[tauri::command]
+async fn install_update(app: AppHandle, core: Shared<'_>, updates: State<'_, Updates>) -> Result<()> {
+    updates.install(&app, &core).await
+}
+#[tauri::command]
+fn cancel_update(updates: State<'_, Updates>) {
+    updates.cancel()
+}
+#[tauri::command]
+fn put_off_update(updates: State<'_, Updates>, version: String) {
+    updates.put_off(version)
 }
 /// Asked by the user after the warning about running jobs.
 #[tauri::command]
@@ -216,9 +241,11 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let paths = app.path();
             let folders = Folders { data: paths.app_local_data_dir()?, cache: paths.app_cache_dir()? };
+            let last_check = folders.data.join("updates.json");
             let settings = Store::open(paths.app_config_dir()?);
             let (on_job, on_servers, opener) = (app.handle().clone(), app.handle().clone(), app.handle().clone());
             app.manage(Core::new(
@@ -233,6 +260,8 @@ fn main() {
                         .map_err(|e| Error::new(ErrorCode::Io, e.to_string()))
                 },
             ));
+            // After the core, which creates the folder.
+            app.manage(Updates::new(last_check));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -275,6 +304,10 @@ fn main() {
             dismiss_job,
             about,
             open_link,
+            check_update,
+            install_update,
+            cancel_update,
+            put_off_update,
             settings,
             save_settings,
             quit

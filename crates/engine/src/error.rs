@@ -35,6 +35,10 @@ pub enum ErrorCode {
     PartlyDeletedChanged,
     /// The archive read back differs from the source.
     VerificationFailed,
+    /// Something else has to end first.
+    Busy,
+    /// A new version that does not carry the right signature: it was not installed.
+    UpdateRefused,
     /// No system keyring: passwords only live until the application closes.
     KeyringUnavailable,
     Io,

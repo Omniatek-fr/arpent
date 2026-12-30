@@ -41,7 +41,7 @@ export async function scenario({ step, click, type, text, until, run, pause, por
   });
   await step('4d-about', async () => {
     await click('button', 'by Omniatek');
-    await text('Version 0.2');
+    await text('Version 0.');
     await text('MIT License');
     await click('dialog button', 'Close');
     await click('button', 'List');

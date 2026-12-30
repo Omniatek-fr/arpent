@@ -2,6 +2,7 @@
 // Addresses belong to the range reserved for documentation (RFC 5737).
 // ?keyring=off: no system keyring. ?deletion=stop: the first deletion of a source stops
 // half-way. ?slow: the content of a folder takes a while to come. ?links=stop: no link opens.
+// ?update=direct, password, page or offline: a new version, and how it can be installed.
 import type {
   Api, ApiError, ArchiveReport, Category, CategoryStat, Conflict, Entry, EntryKind, ErrorCode, FileHit, Job, JobKind,
   Location, OpReport, Part, ScanInfo, Server, Settings, Shelf, Skipped, Space, Target,
@@ -376,7 +377,9 @@ const unreadableIn = (node: Node, path: string): Skipped[] =>
     .map(([, p]) => ({ path: p, reason: fail('accessDenied', 'Permission denied (os error 13)', p) }));
 
 let interrupt = options.get('deletion') === 'stop';
-let settings: Settings = { language: 'auto', theme: 'auto', showHidden: false, discovery: true, tree: false };
+let stopUpdate = false;
+const onUpdate = new Set<(d: { done: number; total: number | null }) => void>();
+let settings: Settings = { language: 'auto', theme: 'auto', showHidden: false, discovery: true, tree: false, updates: true };
 try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem('arpent-demo') ?? '{}') };
 } catch { /* unusable storage: defaults */ }
@@ -669,11 +672,42 @@ export const demoApi: Api = {
   },
 
   async about() {
-    return { version: '0.2.0' };
+    return { version: '0.3.0' };
   },
   async openLink(link) {
     if (options.get('links') === 'stop') throw fail('io', 'No application is associated with this address');
     console.info(`link: ${link}`);
+  },
+
+  async checkUpdate(asked) {
+    await wait(asked ? 700 : 300);
+    const how = options.get('update');
+    if (!how) return null;
+    if (how === 'offline') throw fail('unreachable', 'dns error: github.com');
+    return {
+      version: '0.4.0', current: '0.3.0', how: how === 'page' || how === 'password' ? how : 'direct',
+      notes: '- Scans and archives can run on the server, over SSH\n- Faster listing of large folders\n- Fixed: the date of an archived folder was wrong',
+      notesFr: '- L’analyse et la compression peuvent se faire sur le serveur, par SSH\n- Les grands dossiers s’ouvrent plus vite\n- Corrigé\u00a0: la date d’un dossier archivé était fausse',
+    };
+  },
+  async installUpdate() {
+    stopUpdate = false;
+    const total = 9_236_434;
+    for (let done = 0; done < total; done += 400_000) {
+      await wait(90);
+      if (stopUpdate) throw fail('cancelled', 'cancelled');
+      onUpdate.forEach((f) => f({ done, total }));
+    }
+    await wait(300);
+    throw fail('updateRefused', 'the signature verification failed');
+  },
+  async cancelUpdate() {
+    stopUpdate = true;
+  },
+  async putOffUpdate() {},
+  onUpdate(callback) {
+    onUpdate.add(callback);
+    return () => onUpdate.delete(callback);
   },
 
   async settings() {

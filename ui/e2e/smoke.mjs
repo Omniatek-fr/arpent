@@ -166,7 +166,7 @@ try {
   await dialog.getByRole('tab', { name: 'Getting started', selected: true }).waitFor();
   await page.keyboard.press('End');
   await dialog.getByText('Designed and developed by Omniatek').waitFor();
-  await dialog.getByText('Version 0.2.0').waitFor();
+  await dialog.getByText(/^Version \d+\.\d+\.\d+$/).waitFor();
   await dialog.getByText('THE SOFTWARE IS PROVIDED').waitFor();
   const opened = [];
   page.on('console', (m) => m.text().startsWith('link: ') && opened.push(m.text().slice(6)));

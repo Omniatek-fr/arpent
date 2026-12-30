@@ -118,6 +118,22 @@ const cases = {
   },
 };
 
+cases['a new version: refused signature, cancel, later'] = async () => {
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  await page.goto(server.resolvedUrls.local[0] + '?update=password');
+  await page.getByRole('button', { name: 'See what is new' }).click();
+  const dialog = page.locator('dialog[open]');
+  assert.ok((await dialog.innerText()).includes('asks for your password'));
+  await dialog.getByRole('button', { name: 'Install and restart' }).click();
+  await dialog.locator('progress').waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.getByRole('button', { name: 'Install and restart' }).click();
+  await dialog.getByText('does not carry the signature').waitFor();
+  await dialog.getByRole('button', { name: 'Later' }).click();
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.getByText('is available').count(), 0);
+};
+
 let failed = 0;
 for (const [name, check] of Object.entries(cases)) {
   try {

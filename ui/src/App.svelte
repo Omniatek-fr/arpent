@@ -12,6 +12,7 @@
   import Forget from './components/dialogs/Forget.svelte';
   import Help from './components/dialogs/Help.svelte';
   import Quit from './components/dialogs/Quit.svelte';
+  import Update from './components/dialogs/Update.svelte';
   import Login from './components/dialogs/Login.svelte';
   import SettingsDialog from './components/dialogs/Settings.svelte';
   import SkippedItems from './components/dialogs/SkippedItems.svelte';
@@ -72,6 +73,7 @@
     {:else if d.kind === 'forget'}<Forget server={d.server} />
     {:else if d.kind === 'quit'}<Quit running={d.running} />
     {:else if d.kind === 'settings'}<SettingsDialog />
+    {:else if d.kind === 'update'}<Update update={d.update} />
     {:else if d.kind === 'help'}<Help section={d.section} />
     {:else if d.kind === 'delete'}<Delete items={d.items} permanent={d.permanent} />
     {:else if d.kind === 'transfer'}<Transfer operation={d.operation} sources={d.sources} destination={d.destination} check={d.check} done={d.done} />

@@ -44,6 +44,11 @@ export const tauriApi: Api = {
 
   about: () => invoke('about'),
   openLink: (link) => invoke('open_link', { link }),
+  checkUpdate: (asked) => invoke('check_update', { asked }),
+  installUpdate: () => invoke('install_update'),
+  cancelUpdate: () => invoke('cancel_update'),
+  putOffUpdate: (version) => invoke('put_off_update', { version }),
+  onUpdate: (callback) => on<{ done: number; total: number | null }>('update', callback),
 
   settings: () => invoke('settings'),
   saveSettings: (settings) => invoke('save_settings', { settings }),

@@ -31,7 +31,11 @@ Arpent is a desktop application for Linux and Windows. An *arpent* is an old Fre
 
 ## Passwords
 
-They go to the keyring of your system: Credential Manager on Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) on Linux. Without a keyring, Arpent keeps them in memory until it closes. A saved password is only sent to the address it was typed for, and Arpent uses it to reconnect at each start. Arpent sends no data to anyone.
+They go to the keyring of your system: Credential Manager on Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) on Linux. Without a keyring, Arpent keeps them in memory until it closes. A saved password is only sent to the address it was typed for, and Arpent uses it to reconnect at each start.
+
+## Updates and privacy
+
+Once a day, Arpent asks GitHub for the number of the latest version, and tells you if there is a new one. GitHub then sees your internet address, as when you open its site. Nothing is installed without your agreement, and only packages signed by Omniatek are accepted. You can turn the check off in the settings. Arpent sends nothing about you or your files.
 
 ## Install
 
@@ -104,7 +108,11 @@ Arpent est une application de bureau pour Linux et Windows. L'arpent est une anc
 
 ### Mots de passe
 
-Ils vont dans le trousseau du système : Gestionnaire d'identifiants sous Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) sous Linux. Sans trousseau, Arpent les garde en mémoire jusqu'à sa fermeture. Un mot de passe mémorisé est envoyé seulement à l'adresse pour laquelle il a été saisi ; Arpent s'en sert pour se reconnecter à chaque démarrage. Arpent n'envoie aucune donnée à qui que ce soit.
+Ils vont dans le trousseau du système : Gestionnaire d'identifiants sous Windows, Secret Service (GNOME Keyring, KWallet, KeePassXC) sous Linux. Sans trousseau, Arpent les garde en mémoire jusqu'à sa fermeture. Un mot de passe mémorisé est envoyé seulement à l'adresse pour laquelle il a été saisi ; Arpent s'en sert pour se reconnecter à chaque démarrage.
+
+### Mises à jour et vie privée
+
+Une fois par jour, Arpent demande à GitHub le numéro de la dernière version, et vous prévient s'il y en a une nouvelle. GitHub voit alors votre adresse Internet, comme lorsque vous ouvrez son site. Rien ne s'installe sans votre accord, et seuls les paquets signés par Omniatek sont acceptés. La vérification se coupe dans les réglages. Arpent n'envoie rien sur vous ni sur vos fichiers.
 
 ### Installation
 

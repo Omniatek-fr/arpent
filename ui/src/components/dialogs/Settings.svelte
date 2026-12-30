@@ -31,6 +31,10 @@
     <input type="checkbox" checked={app.settings.discovery} onchange={(e) => app.change({ discovery: e.currentTarget.checked })} />
     <span>{t.discovery}<small>{t.discoveryHint}</small></span>
   </label>
+  <label class="check">
+    <input type="checkbox" checked={app.settings.updates} onchange={(e) => app.change({ updates: e.currentTarget.checked })} />
+    <span>{t.updateSetting}<small>{t.updateSettingHint}</small></span>
+  </label>
   {#snippet actions()}<button class="btn primary" data-first>{t.close}</button>{/snippet}
 </Dialog>
 

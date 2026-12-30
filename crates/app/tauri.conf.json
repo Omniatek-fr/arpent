@@ -64,5 +64,17 @@
       "../../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt",
       "../../LICENSE": "LICENSE"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExMzQ2NDU2QjJERENFREMKUldUY3p0MnlWbVEwb2UwK3o0OWR4STQwZmczb3I3UWRUc1E3RytWL05RYWNCQ2lXYy9PSVhld3AK",
+      "endpoints": [
+        "https://github.com/Omniatek-fr/arpent/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

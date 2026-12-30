@@ -1,4 +1,4 @@
-import type { ApiError, Job, Location, ScanInfo, Server, Settings, Skipped, Target, TransferCheck } from '../api';
+import type { ApiError, Job, Location, ScanInfo, Server, Settings, Skipped, Target, TransferCheck, UpdateInfo } from '../api';
 import { api, toApiError } from '../backend';
 import { i18n } from '../i18n/index.svelte';
 import { shown } from '../paths';
@@ -20,6 +20,7 @@ export type Dialog =
   | { kind: 'forget'; server: Server }
   | { kind: 'quit'; running: number }
   | { kind: 'settings' }
+  | { kind: 'update'; update: UpdateInfo }
   | { kind: 'help'; section?: HelpSection }
   | { kind: 'delete'; items: Item[]; permanent: boolean }
   | { kind: 'transfer'; operation: 'copy' | 'move'; sources: Item[]; destination: Target; check: TransferCheck; done?: () => void }
@@ -40,7 +41,7 @@ class App {
   jobs = $state.raw<Job[]>([]);
   rates = $state.raw<Record<number, Rate>>({});
   scans = $state.raw<Record<string, ScanInfo | null>>({});
-  settings = $state.raw<Settings>({ language: 'auto', theme: 'auto', showHidden: false, discovery: true, tree: false });
+  settings = $state.raw<Settings>({ language: 'auto', theme: 'auto', showHidden: false, discovery: true, tree: false, updates: true });
   ready = $state(false);
   discovering = $state(false);
 
@@ -54,6 +55,8 @@ class App {
   /** For an archive job, the job that deletes its source; 0 until its number is known. */
   sourceJobs = $state.raw<Record<number, number>>({});
 
+  /** A newer version, until the user answers. */
+  update = $state.raw<UpdateInfo | null>(null);
   notices = $state.raw<Notice[]>([]);
   clipboard = $state.raw<{ operation: 'copy' | 'move'; items: Item[] } | null>(null);
   busy = $state<string | null>(null);
@@ -94,7 +97,25 @@ class App {
       this.attempt(async () => (this.jobs = await api.jobs())),
     ]);
     this.ready = true;
+    // The engine decides whether it is time to ask: at most once a day.
+    void this.#checkUpdate();
+    setInterval(() => void this.#checkUpdate(), 3_600_000);
     if (this.settings.discovery) void this.discover();
+  }
+
+  // --- New versions ---
+  async #checkUpdate() {
+    if (!this.settings.updates || this.update) return;
+    try {
+      this.update = await api.checkUpdate(false);
+    } catch {
+      // Nobody asked: without a connection, there is nothing to say.
+    }
+  }
+  putOffUpdate() {
+    const { update } = this;
+    this.update = null;
+    if (update) void this.attempt(() => api.putOffUpdate(update.version));
   }
 
   // --- Navigation ---
