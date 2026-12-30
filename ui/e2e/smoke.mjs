@@ -94,6 +94,47 @@ try {
   await dialog.getByText('Survey archives/locked.xyz').waitFor();
   assert.equal(await dialog.getByRole('button', { name: /delete/i }).count(), 0);
 
+  // Help: F1 from any screen, sections with the arrows, Escape gives the focus back.
+  await page.keyboard.press('Escape');
+  await row('Survey archives').first().click();
+  await page.keyboard.press('F1');
+  await dialog.getByRole('tab', { name: 'Getting started', selected: true }).waitFor();
+  await page.keyboard.press('End');
+  await dialog.getByText('Designed and developed by Omniatek').waitFor();
+  await dialog.getByText('Version 0.2.0').waitFor();
+  await dialog.getByText('THE SOFTWARE IS PROVIDED').waitFor();
+  const opened = [];
+  page.on('console', (m) => m.text().startsWith('link: ') && opened.push(m.text().slice(6)));
+  for (const name of ['omniatek.fr', 'Source code', 'Report a problem', 'See their licences']) await dialog.getByRole('button', { name }).click();
+  await page.waitForTimeout(50);
+  assert.deepEqual(opened, ['omniatek', 'source', 'issues', 'components']);
+  // The text scrolls with the keyboard.
+  await dialog.getByRole('tab', { name: 'Keyboard shortcuts' }).click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => document.querySelector('#help-panel').scrollTop > 100);
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'grid');
+
+  // The key does not replace a dialog where something is being typed.
+  await page.getByRole('button', { name: 'Add a server' }).first().click();
+  await page.keyboard.press('F1');
+  assert.equal(await dialog.getByLabel('Name or address').count(), 1);
+  await page.keyboard.press('Escape');
+
+  // The name of the maker opens "About", also with the sidebar collapsed. A link that
+  // does not open says so in the dialog.
+  await page.goto(`${url}?links=stop`);
+  for (const collapsed of [false, true]) {
+    if (collapsed) await page.keyboard.press('Control+b');
+    await page.locator('nav').getByRole('button', { name: 'by Omniatek' }).click();
+    await dialog.getByRole('tab', { name: 'About', selected: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Source code' }).click();
+    await dialog.getByRole('alert').getByText('Source code: The system could not open this.').waitFor();
+    await page.keyboard.press('Escape');
+  }
+
   assert.deepEqual(problems, []);
   console.log('smoke: ok');
 } finally {

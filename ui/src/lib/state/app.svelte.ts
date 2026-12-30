@@ -13,12 +13,14 @@ export interface Item {
   addressable: boolean;
 }
 
+export type HelpSection = 'start' | 'cabinet' | 'safety' | 'keys' | 'about';
 export type Dialog =
   | { kind: 'login'; server: Server; then?: () => void }
   | { kind: 'addServer' }
   | { kind: 'forget'; server: Server }
   | { kind: 'quit'; running: number }
   | { kind: 'settings' }
+  | { kind: 'help'; section?: HelpSection }
   | { kind: 'delete'; items: Item[]; permanent: boolean }
   | { kind: 'transfer'; operation: 'copy' | 'move'; sources: Item[]; destination: Target; check: TransferCheck; done?: () => void }
   | { kind: 'compress'; item: Item }

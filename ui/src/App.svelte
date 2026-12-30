@@ -10,6 +10,7 @@
   import Compress from './components/dialogs/Compress.svelte';
   import Delete from './components/dialogs/Delete.svelte';
   import Forget from './components/dialogs/Forget.svelte';
+  import Help from './components/dialogs/Help.svelte';
   import Quit from './components/dialogs/Quit.svelte';
   import Login from './components/dialogs/Login.svelte';
   import SettingsDialog from './components/dialogs/Settings.svelte';
@@ -29,8 +30,11 @@
   });
 
   function onkeydown(e: KeyboardEvent) {
+    // Some web views open their own help with this key.
+    if (e.key === 'F1') e.preventDefault();
     if (app.dialog) return;
-    if (e.altKey && e.key === 'ArrowLeft') app.back();
+    if (e.key === 'F1') app.open({ kind: 'help' });
+    else if (e.altKey && e.key === 'ArrowLeft') app.back();
     else if (e.altKey && e.key === 'ArrowRight') app.forward();
     else if ((e.ctrlKey || e.metaKey) && e.key === ',') app.open({ kind: 'settings' });
     else return;
@@ -68,6 +72,7 @@
     {:else if d.kind === 'forget'}<Forget server={d.server} />
     {:else if d.kind === 'quit'}<Quit running={d.running} />
     {:else if d.kind === 'settings'}<SettingsDialog />
+    {:else if d.kind === 'help'}<Help section={d.section} />
     {:else if d.kind === 'delete'}<Delete items={d.items} permanent={d.permanent} />
     {:else if d.kind === 'transfer'}<Transfer operation={d.operation} sources={d.sources} destination={d.destination} check={d.check} done={d.done} />
     {:else if d.kind === 'compress'}<Compress item={d.item} />
