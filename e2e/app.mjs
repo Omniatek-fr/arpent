@@ -2,7 +2,7 @@
 // Samba server. Needs: tauri-driver, WebKitWebDriver, smbd, a display (xvfb-run).
 // Usage: node e2e/app.mjs <arpent binary> <work folder>
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scenario } from './scenario.mjs';
@@ -19,6 +19,12 @@ mkdirSync(join(share, 'Vacances/été'), { recursive: true });
 writeFileSync(join(share, 'Vacances/été/notes.txt'), 'bonjour '.repeat(400_000));
 writeFileSync(join(share, 'Vacances/plan.csv'), 'a;b;c\n'.repeat(200_000));
 writeFileSync(join(share, 'film.mp4'), Buffer.alloc(5_000_000, 7));
+// The same photos twice, and a link that the server follows: that one is not a copy.
+for (const folder of ['Photos/2019', 'Old computer/Photos/2019']) {
+  mkdirSync(join(share, folder), { recursive: true });
+  for (const n of [1, 2, 3]) writeFileSync(join(share, folder, `IMG_${n}.jpg`), Buffer.alloc(3_000_000, n));
+}
+symlinkSync('Photos', join(share, 'Link'));
 execFileSync(samba, ['start', join(work, 'samba'), PORT], { stdio: 'ignore' });
 
 const home = join(work, 'home');

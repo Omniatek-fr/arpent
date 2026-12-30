@@ -76,4 +76,55 @@ export async function scenario({ step, click, type, text, until, run, pause, por
     if (!existsSync(join(share, 'Vacances (2).zip'))) throw new Error('the archive should be there');
     await until('row gone', "return ![...document.querySelectorAll('.row')].some((r) => /^Vacances$/m.test(r.innerText))");
   });
+  const original = join(share, 'Photos/2019/IMG_1.jpg');
+  const copy = join(share, 'Old computer/Photos/2019/IMG_1.jpg');
+  const gone = async (path) => {
+    for (let i = 0; i < 60 && existsSync(path); i++) await pause(100);
+    if (existsSync(path)) throw new Error(`${path} should be gone`);
+  };
+  await step('9-duplicates', async () => {
+    await click('nav button', 'Duplicates');
+    await until('the share chosen', `
+      const label = [...document.querySelectorAll('main li label')].find((l) => l.innerText.includes('prive'));
+      const box = label?.querySelector('input');
+      if (box && !box.checked) box.click();
+      return box?.checked`);
+    await click('button', 'Find duplicates');
+    await text('3 files in common');
+    const pairs = await run("return document.querySelectorAll('main button[aria-expanded]').length");
+    if (pairs !== 1) throw new Error(`one pair expected, ${pairs} found`);
+  });
+  const setAside = async () => {
+    await until('the pair opened', `
+      const pair = [...document.querySelectorAll('main button[aria-expanded]')].find((b) => b.innerText.includes('files in common'));
+      if (pair?.getAttribute('aria-expanded') === 'false') pair.click();
+      return [...document.querySelectorAll('main label')].some((l) => l.innerText.trim().startsWith('Keep '))`);
+    await until('the original kept', `
+      const label = [...document.querySelectorAll('main label')].find((l) => /^Keep [AB]/.test(l.innerText.trim()) && !l.innerText.includes('Old computer'));
+      label?.querySelector('input').click();
+      return !!label`);
+    await click('main button', 'Set aside…');
+    await click('dialog button', 'Set aside');
+    await gone(copy);
+    if (!existsSync(original)) throw new Error('the original should still be there');
+  };
+  await step('10-set-aside', async () => {
+    await setAside();
+    await text('Put everything back');
+  });
+  await step('11-put-back', async () => {
+    await click('main button', 'Put everything back');
+    await until('no batch left', "return !document.body.innerText.includes('Put everything back')");
+    if (!existsSync(copy)) throw new Error('the copy should be back');
+  });
+  await step('12-emptied', async () => {
+    await click('main button', 'New search');
+    await click('button', 'Find duplicates');
+    await setAside();
+    await click('main button', 'Empty…');
+    await click('dialog button', 'Delete permanently');
+    await until('no batch left', "return !document.body.innerText.includes('Put everything back')");
+    await gone(join(share, 'Arpent-duplicates'));
+    if (!existsSync(original) || existsSync(copy)) throw new Error('only the original should be there');
+  });
 }
