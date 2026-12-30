@@ -227,6 +227,8 @@ export const fr = {
   deleteTrashBody: 'Vous pourrez les reprendre dans la corbeille. La place est libérée quand la corbeille est vidée.',
   deleteShareBody: "Cet emplacement n’a pas de corbeille. Vous ne pourrez pas récupérer ces fichiers.",
   deleteForeverBody: 'La corbeille n’est pas utilisée. Vous ne pourrez pas récupérer ces fichiers.',
+  deleteForeverLink: 'Supprimer définitivement…',
+  keyForever: 'Maj+Suppr',
   deleteTrashGo: 'Mettre à la corbeille',
   deleteForeverGo: 'Supprimer définitivement',
 
@@ -515,7 +517,7 @@ export const fr = {
       },
       remove: {
         title: 'Supprimez ce qui ne sert plus',
-        text: 'Sélectionnez des éléments et appuyez sur Suppr. Sur un disque local, ils vont à la corbeille, et la place est libérée quand vous la videz.',
+        text: 'Sélectionnez des éléments et appuyez sur Suppr. Sur un disque local, ils vont à la corbeille, et la place est libérée quand vous la videz. Maj+Suppr, la fenêtre et le menu contextuel proposent une suppression définitive, après confirmation.',
         text2: 'Un partage réseau n’a pas de corbeille, une clé USB sous Windows non plus. La suppression y est définitive\u00a0: la fenêtre le dit avant de commencer.',
       },
     },

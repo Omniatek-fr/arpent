@@ -57,7 +57,7 @@ const cases = {
     await page.getByRole('button', { name: 'Tree', exact: true }).click();
     await row('Music').click();
     await row('Photos').locator('.twist').click({ button: 'right' });
-    await page.getByRole('menuitem', { name: /^Delete/ }).click();
+    await page.getByRole('menuitem', { name: /^Delete(?! permanently)/ }).click();
     assert.deepEqual(await proposed(), ['Photos']);
     await row('résumé.txt').locator('.twist').click();
     await page.keyboard.press('Delete');

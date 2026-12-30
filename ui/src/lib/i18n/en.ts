@@ -224,6 +224,8 @@ export const en: Dict = {
   deleteTrashBody: 'You can take them back from the trash. The space is freed when the trash is emptied.',
   deleteShareBody: 'This location has no trash. You will not be able to recover these files.',
   deleteForeverBody: 'The trash is not used. You will not be able to recover these files.',
+  deleteForeverLink: 'Delete permanently…',
+  keyForever: 'Shift+Delete',
   deleteTrashGo: 'Move to trash',
   deleteForeverGo: 'Delete permanently',
 
@@ -511,7 +513,7 @@ export const en: Dict = {
       },
       remove: {
         title: 'Delete what you no longer need',
-        text: 'Select items and press Del. On a local disk they go to the trash, and the space is freed when you empty it.',
+        text: 'Select items and press Del. On a local disk they go to the trash, and the space is freed when you empty it. Shift+Delete, the dialog and the context menu offer a permanent deletion, after a confirmation.',
         text2: 'A network share has no trash, nor does a USB stick on Windows. There, deleting is permanent: the dialog says so before it starts.',
       },
     },

@@ -100,7 +100,10 @@
     if (onlyFolders && folders.length)
       entries.push({ label: t.dup.here, icon: 'duplicates', disabled: !usable(place) || !!explorer.error, run: () => duplicates.find(folders) });
     entries.push({ label: createLabel, icon: 'folderPlus', keys: 'Ctrl+Shift+N', disabled: !allowed.create, run: newFolder });
-    if (item) entries.push(null, { label: t.delete, icon: 'trash', keys: i18n.lang === 'fr' ? 'Suppr' : 'Del', danger: true, disabled: !allowed.remove, run: () => askDelete() });
+    if (item) {
+      entries.push(null, { label: t.delete, icon: 'trash', keys: i18n.lang === 'fr' ? 'Suppr' : 'Del', danger: true, disabled: !allowed.remove, run: () => askDelete() });
+      if (place?.trash) entries.push({ label: t.deleteForeverLink, icon: 'trash', keys: t.keyForever, danger: true, disabled: !allowed.remove, run: () => askDelete(true) });
+    }
     menu.open(x, y, entries);
   }
 

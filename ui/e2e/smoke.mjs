@@ -138,6 +138,23 @@ try {
   await page.getByRole('button', { name: 'Up to Data' }).click();
   await row('Projects').waitFor();
 
+  // Permanent deletion from the trash dialog: same item, focus on Cancel, the red button confirms.
+  await row('résumé\\.txt').click();
+  await page.keyboard.press('Delete');
+  await dialog.getByText('Move this item to the trash?').waitFor();
+  await dialog.getByRole('button', { name: 'Delete permanently…' }).click();
+  await dialog.getByText('Permanently delete this item?').waitFor();
+  await dialog.getByText('résumé.txt', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel');
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.count(), 0);
+  await row('résumé\\.txt').waitFor();
+  await page.keyboard.press('Delete');
+  await dialog.getByRole('button', { name: 'Delete permanently…' }).click();
+  await page.waitForTimeout(800);
+  await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  await row('résumé\\.txt').waitFor({ state: 'detached' });
+
   await row('Projects').dblclick();
   const archive = async (name) => {
     await row(name).click();
