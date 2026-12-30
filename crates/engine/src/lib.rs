@@ -7,6 +7,7 @@
 pub mod archive;
 pub mod credentials;
 pub mod discovery;
+pub mod dups;
 pub mod error;
 pub mod fs;
 pub mod locations;

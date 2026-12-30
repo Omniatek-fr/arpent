@@ -45,6 +45,11 @@ pub trait Volume: Send + Sync {
         false
     }
     fn stat(&self, path: &RelPath) -> Result<Entry>;
+    /// Two files of this volume with different identities are different files. Equal ones
+    /// are the same file under two names, or cannot be told apart. `None`: nothing is known.
+    fn identity(&self, _file: &RelPath) -> Result<Option<String>> {
+        Ok(None)
+    }
     fn open_read(&self, file: &RelPath) -> Result<Box<dyn ReadStream>>;
     /// Creates a file. Fails with `AlreadyExists` if the name is taken: replacing is
     /// always an explicit decision taken above.

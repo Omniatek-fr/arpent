@@ -6,7 +6,7 @@ export type ErrorCode =
   | 'notFound' | 'alreadyExists' | 'accessDenied' | 'authRequired' | 'badCredentials'
   | 'unreachable' | 'noSpace' | 'readOnly' | 'invalidName' | 'notEmpty' | 'intoItself'
   | 'cancelled' | 'unsupported' | 'noTrash' | 'sourceChanged' | 'partlyDeleted' | 'partlyDeletedChanged' | 'verificationFailed'
-  | 'busy' | 'updateRefused' | 'keyringUnavailable' | 'io';
+  | 'sameFile' | 'busy' | 'updateRefused' | 'keyringUnavailable' | 'io';
 
 /** Every rejected promise carries this. */
 export interface ApiError { code: ErrorCode; detail: string; path: string | null }
@@ -105,7 +105,9 @@ export interface ArchiveReport {
   sourceToTrash: boolean;
 }
 
-export type JobKind = 'scan' | 'copy' | 'move' | 'delete' | 'archive' | 'deleteSource' | 'open';
+export type JobKind =
+  | 'scan' | 'copy' | 'move' | 'delete' | 'archive' | 'deleteSource' | 'open'
+  | 'duplicates' | 'setAside' | 'restoreAside' | 'emptyAside';
 export interface Progress {
   bytesDone: number; bytesTotal: number; filesDone: number; filesTotal: number; current: string;
 }
@@ -127,6 +129,55 @@ export interface Settings {
   /** Look for a new version once a day. */
   updates: boolean;
 }
+
+export interface DuplicateParams {
+  /** Whole locations (empty path) or folders. */
+  places: Target[]; minSize: number;
+  /** Also between different disks: such copies are often backups. */
+  across: boolean;
+}
+export interface Copy { location: string; path: string; modified: number | null }
+export interface Side { location: string; path: string }
+/** Two folders with files in common; `a` and `b` can be the same folder. */
+export interface DuplicatePair {
+  id: number; a: Side; b: Side; files: number; bytes: number;
+  /** Files of the size searched for under each folder, to say "3,200 of 3,450". `null`: not known. */
+  filesInA: number | null; filesInB: number | null;
+  /** One of the folders looks like an installed program: it may need each of its files. */
+  program: boolean;
+  acrossDisks: boolean;
+}
+export interface DuplicateGroup { id: number; size: number; copies: Copy[] }
+export interface DuplicateResults {
+  params: DuplicateParams;
+  /** Changes with each search and after files were set aside. A call with an older value fails
+   * with `notFound`: ask for the results again. */
+  search: number;
+  /** Its job: progress, error, and in `report` the files that could not be read. */
+  job: number;
+  state: 'running' | 'complete' | 'stopped';
+  groups: number; files: number;
+  /** Bytes that would be free with a single copy of each file. */
+  excess: number;
+  /** Most bytes first, at most 500. */
+  pairs: DuplicatePair[]; morePairs: number;
+  /** Groups most to gain first, at most 200: the rest with `duplicateGroups`. */
+  top: DuplicateGroup[];
+}
+export interface MatchedFile { group: number; size: number; a: Copy; b: Copy }
+/** What to set aside. In a pair: every common file of one side. `remove`: positions in `copies`. */
+export type SetAsideRequest =
+  | { search: number; pair: number; side: 'a' | 'b' }
+  | { search: number; groups: { id: number; remove: number[] }[] };
+/** What the request would do, to show before asking. */
+export interface SetAsidePlan {
+  files: number; bytes: number;
+  /** Files that stay because no other copy would be left. */
+  kept: number;
+  program: boolean; acrossDisks: boolean;
+}
+/** Files set aside together: they are in `folder`, still on their disk. */
+export interface AsideBatch { id: string; location: string; folder: string; at: number; files: number; bytes: number }
 
 export interface About { version: string }
 /** `components`: the licences of the software that Arpent is built with. */
@@ -174,6 +225,27 @@ export interface Api {
   startArchive(target: Target, name: string, format: ArchiveFormat): Promise<number>;
   /** Deletes the source of a finished archive job, after checking that nothing changed. */
   deleteArchiveSource(jobId: number): Promise<number>;
+
+  /** Scans first the places that were never scanned. Stopping the job loses nothing: the same
+   * search started again does not read the same files twice. */
+  startDuplicates(params: DuplicateParams): Promise<number>;
+  /** `null` before the first search. The event `duplicates` tells that it changed. */
+  duplicates(): Promise<DuplicateResults | null>;
+  duplicateGroups(search: number, from: number, count: number): Promise<DuplicateGroup[]>;
+  pairFiles(search: number, pair: number, from: number, count: number): Promise<MatchedFile[]>;
+  planSetAside(request: SetAsideRequest): Promise<SetAsidePlan>;
+  /** `busy` while a search or another of these operations is running. The report of the job tells
+   * what stayed in place, and why. */
+  setAside(request: SetAsideRequest): Promise<number>;
+  asideBatches(): Promise<AsideBatch[]>;
+  asideFiles(id: string, from: number, count: number): Promise<{ path: string; size: number }[]>;
+  /** Fails with `notFound` if `folder` is not there: disk unplugged, or folder deleted. */
+  restoreAside(id: string): Promise<number>;
+  /** Deletes for good, after comparing each file with the copy that was kept. */
+  emptyAside(id: string): Promise<number>;
+  /** Takes the batch out of the list without touching any file. */
+  forgetAside(id: string): Promise<void>;
+  onDuplicates(callback: () => void): () => void;
 
   jobs(): Promise<Job[]>;
   cancelJob(id: number): Promise<void>;

@@ -35,6 +35,8 @@ pub enum ErrorCode {
     PartlyDeletedChanged,
     /// The archive read back differs from the source.
     VerificationFailed,
+    /// The two paths lead to one and the same file: it is not a copy.
+    SameFile,
     /// Something else has to end first.
     Busy,
     /// A new version that does not carry the right signature: it was not installed.
