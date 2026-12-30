@@ -18,12 +18,25 @@ export interface Row {
   /** Share of the folder that holds it; `null` if a size is unknown. */
   share: number | null;
 }
-/** Below a folder opened in place, when it has no item to show. */
+/** What a folder holds that the table does not show: its hidden items. */
+export interface Rest {
+  count: number;
+  /** Sum of the known sizes; `null` if none is known. */
+  size: number | null;
+  /** False when the size of a hidden folder is unknown: `size` is then a lower bound. */
+  exact: boolean;
+  /** `null` if the number of files of a hidden folder is unknown. */
+  files: number | null;
+  share: number | null;
+}
+/** Below a folder opened in place, when it has no item to show, and last in a folder that hides some. */
 export interface Note {
   id: string; path: string; entry: null; depth: number;
-  why: 'reading' | 'empty' | ApiError;
+  why: 'reading' | 'empty' | 'hidden' | ApiError;
+  rest: Rest | null;
 }
 export type Line = Row | Note;
+interface Level { rows: Row[]; rest: Rest | null }
 /** Content of a folder opened in place. `entries` is `null` while the first reading is slow. */
 interface Branch { entries: Entry[] | null; error: ApiError | null }
 interface Sort { key: SortKey; down: boolean }
@@ -61,11 +74,12 @@ class Explorer {
   tree = $derived(app.settings.tree);
   visible = $derived(this.#shown(this.entries));
   hiddenCount = $derived(this.entries.length - this.visible.length);
+  /** The hidden items of the open folder, when none is shown. */
+  rest = $derived(app.settings.showHidden ? null : restOf(this.entries.filter((e) => e.hidden)));
   lines = $derived.by(() => {
     const level = this.#level(this.entries, this.path, 0);
-    if (!this.tree || !this.opened.size) return level;
     const out: Line[] = [];
-    this.#unfold(level, out);
+    this.#unfold(level, this.path, 0, out);
     return out;
   });
   #index = $derived(new Map(this.lines.map((l, i) => [l.id, i])));
@@ -120,34 +134,41 @@ class Explorer {
     return app.settings.showHidden ? entries : entries.filter((e) => !e.hidden);
   }
   /** Sorted rows of a folder: opening one folder must not sort the others again. */
-  #levels = new WeakMap<Entry[], { rows: Row[]; sort: Sort; hidden: boolean; path: string; depth: number; collator: Intl.Collator }>();
-  #level(entries: Entry[], path: string, depth: number): Row[] {
+  #levels = new WeakMap<Entry[], Level & { sort: Sort; hidden: boolean; path: string; depth: number; collator: Intl.Collator }>();
+  #level(entries: Entry[], path: string, depth: number): Level {
     const { sort } = this;
     const { collator } = i18n;
     const hidden = app.settings.showHidden;
     const known = this.#levels.get(entries);
     if (known && known.sort === sort && known.hidden === hidden && known.path === path && known.depth === depth && known.collator === collator)
-      return known.rows;
+      return known;
     const seen = this.#shown(entries);
-    const whole = seen.reduce((a, e) => a + (weight(e) ?? 0), 0);
+    const rest = hidden ? null : restOf(entries.filter((e) => e.hidden));
+    // The hidden items count in the whole, so that the bars of the rows and of their line compare.
+    const whole = seen.reduce((a, e) => a + (weight(e) ?? 0), rest?.size ?? 0);
     const rows = sorted(seen, sort.key, sort.down).map((entry, i): Row => {
       const at = join(path, entry.name);
       const size = weight(entry);
       return { id: entry.addressable ? at : `${at}\0${i}`, path: at, entry, depth, share: size !== null && whole ? size / whole : null };
     });
-    this.#levels.set(entries, { rows, sort, hidden, path, depth, collator });
-    return rows;
+    if (rest && whole && rest.size !== null) rest.share = rest.size / whole;
+    const level = { rows, rest, sort, hidden, path, depth, collator };
+    this.#levels.set(entries, level);
+    return level;
   }
-  #unfold(level: Row[], out: Line[]) {
-    for (const row of level) {
+  /** The rows of a level, each followed by what is opened under it; the hidden items come last. */
+  #unfold(level: Level, path: string, depth: number, out: Line[]) {
+    for (const row of level.rows) {
       out.push(row);
       if (!this.isOpen(row)) continue;
       const branch = this.#branches.get(row.path);
       if (!branch) continue;
-      const inside = branch.entries ? this.#level(branch.entries, row.path, row.depth + 1) : [];
-      if (inside.length) this.#unfold(inside, out);
-      else out.push({ id: `${row.path}\0`, path: row.path, entry: null, depth: row.depth + 1, why: branch.error ?? (branch.entries ? 'empty' : 'reading') });
+      const inside = branch.entries ? this.#level(branch.entries, row.path, row.depth + 1) : null;
+      if (inside?.rows.length) this.#unfold(inside, row.path, row.depth + 1, out);
+      else out.push({ id: `${row.path}\0`, path: row.path, entry: null, depth: row.depth + 1, why: branch.error ?? (branch.entries ? 'empty' : 'reading'), rest: inside?.rest ?? null });
     }
+    // A folder with nothing else to show keeps its message.
+    if (level.rest && level.rows.length) out.push({ id: `${path}\0hidden`, path, entry: null, depth, why: 'hidden', rest: level.rest });
   }
 
   async open(location: string, path: string) {
@@ -415,6 +436,22 @@ class Explorer {
     if (path === this.path) this.clear();
     else this.pick({ target: { location: this.location, path }, name: nameOf(path), kind: 'dir', size: null, addressable: true });
   }
+}
+
+function restOf(items: Entry[]): Rest | null {
+  if (!items.length) return null;
+  let size = 0;
+  let known = 0;
+  let files: number | null = 0;
+  for (const e of items) {
+    const w = weight(e);
+    if (w !== null) {
+      size += w;
+      known++;
+    }
+    files = e.kind === 'dir' ? (e.files === null || files === null ? null : files + e.files) : files === null ? null : files + 1;
+  }
+  return { count: items.length, size: known ? size : null, exact: known === items.length, files, share: null };
 }
 
 function sorted(entries: Entry[], key: SortKey, down: boolean): Entry[] {

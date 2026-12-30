@@ -122,6 +122,22 @@ try {
   assert.equal(await page.locator('.grid').getAttribute('aria-rowcount'), '11');
   await page.getByRole('button', { name: 'List', exact: true }).click();
 
+  // Hidden items: a last line gives their number and size, and "Show" displays them.
+  await row('Photos').dblclick();
+  await row('contact-sheet').waitFor();
+  const rest = page.locator('.note', { hasText: '1 hidden item' });
+  await rest.getByText('210 MB').waitFor();
+  assert.equal(await rest.getAttribute('aria-rowindex'), String(Number(await page.locator('.grid').getAttribute('aria-rowcount'))));
+  assert.equal(await row('\\.thumbnails').count(), 0);
+  await page.locator('.status').getByText('10 items, 1 hidden').waitFor();
+  await rest.getByRole('button', { name: 'Show' }).click();
+  await row('\\.thumbnails').waitFor();
+  assert.equal(await rest.count(), 0);
+  await page.keyboard.press('Control+h');
+  await rest.waitFor();
+  await page.getByRole('button', { name: 'Up to Data' }).click();
+  await row('Projects').waitFor();
+
   await row('Projects').dblclick();
   const archive = async (name) => {
     await row(name).click();

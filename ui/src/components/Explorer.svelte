@@ -114,6 +114,7 @@
     else if (command && !e.shiftKey && key === 'x') toClipboard('move');
     else if (command && !e.shiftKey && key === 'v') paste();
     else if (command && !e.shiftKey && key === 'a') explorer.selectAll();
+    else if (command && !e.shiftKey && key === 'h') void app.change({ showHidden: !app.settings.showHidden });
     else if (e.key === 'Delete') askDelete(e.shiftKey);
     else if (e.key === 'F2') startRename();
     else if (e.key === 'F5' || (command && key === 'r')) explorer.refresh();
@@ -212,7 +213,7 @@
       <span class="cut name">{shown(explorer.picked.target.path)}</span>
       {#if explorer.picked.size !== null}<span>{i18n.bytes(explorer.picked.size)}</span>{/if}
     {:else if !explorer.error && !explorer.loading}
-      <span>{t.itemCount(i18n.number(explorer.visible.length), explorer.visible.length === 1)}</span>
+      <span>{t.itemCount(i18n.number(explorer.visible.length), explorer.visible.length === 1)}{explorer.hiddenCount ? `, ${t.hiddenShort(i18n.number(explorer.hiddenCount), explorer.hiddenCount === 1)}` : ''}</span>
       {#if explorer.chosen.length}
         <span>{t.selectedCount(i18n.number(explorer.chosen.length), explorer.chosen.length === 1)}{selectedSize !== null ? `, ${i18n.bytes(selectedSize)}` : ''}</span>
       {/if}

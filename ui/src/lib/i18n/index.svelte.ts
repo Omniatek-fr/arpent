@@ -32,6 +32,10 @@ class I18n {
     const digits = unit === 0 || v >= 99.95 ? 0 : v >= 9.995 ? 1 : 2;
     return `${this.#numbers[digits]!.format(v)}\u00a0${this.t.units[unit]}`;
   }
+  /** A size of which only a part is known. */
+  atLeast(n: number): string {
+    return `≥\u00a0${this.bytes(n)}`;
+  }
   /** Never says 100 % for something that is not full, nor 0 % for something that exists. */
   percent(ratio: number): string {
     if (ratio > 0 && ratio < 0.001) return `<\u00a0${this.#percentFine.format(0.001)}`;

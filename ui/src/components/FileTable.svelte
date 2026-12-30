@@ -5,7 +5,7 @@
   import { here, openItem, placeName, rename } from '../lib/state/actions.svelte';
   import { app } from '../lib/state/app.svelte';
   import { drag } from '../lib/state/drag.svelte';
-  import { explorer, weight, type Row, type SortKey } from '../lib/state/explorer.svelte';
+  import { explorer, weight, type Rest, type Row, type SortKey } from '../lib/state/explorer.svelte';
   import Icon from './Icon.svelte';
 
   let { openMenu }: { openMenu: (x: number, y: number) => void } = $props();
@@ -63,6 +63,9 @@
     explorer.sort = { key, down: sort.key === key ? !sort.down : key !== 'name' };
   }
 
+  /** Size of the hidden items; a sum that misses a folder says so. */
+  const restSize = (r: Rest) => (r.size === null ? '–' : r.exact ? i18n.bytes(r.size) : i18n.atLeast(r.size));
+
   // --- Mouse ---
   function press(e: PointerEvent, row: Row) {
     const { id } = row;
@@ -106,8 +109,12 @@
     const typing = e.timeStamp - typedAt < 900;
     if (e.key in next) {
       const aim = Math.min(lines.length - 1, Math.max(0, next[e.key]!));
-      // The line of an empty folder is passed over; at the very end, the row before it.
-      const line = [aim, aim + (aim < at || aim === lines.length - 1 ? -1 : 1)].map((i) => lines[i]).find((l) => l?.entry);
+      // The notes are passed over, in the direction of the key; at the very end, the row before them.
+      const way = aim < at ? -1 : 1;
+      const find = (d: number) => {
+        for (let i = aim; i >= 0 && i < lines.length; i += d) if (lines[i]!.entry) return lines[i];
+      };
+      const line = find(way) ?? find(-way);
       if (!line) return;
       if (e.shiftKey) explorer.selectTo(line.id);
       else if (command) explorer.focused = line.id;
@@ -202,7 +209,7 @@
   {:else if !explorer.lines.length}
     <div class="message muted">
       {#if explorer.hiddenCount}
-        <p>{t.emptyHidden(explorer.hiddenCount)}</p>
+        <p>{t.emptyHidden(explorer.hiddenCount, explorer.rest?.size != null ? restSize(explorer.rest) : undefined)}</p>
         <button class="link" onclick={() => app.change({ showHidden: true })}>{t.showHidden}</button>
       {:else}<p>{t.emptyFolder}</p>{/if}
     </div>
@@ -255,6 +262,24 @@
           <div class="modified" role="gridcell">{e.modified === null ? '' : i18n.date(e.modified)}</div>
         </div>
       {:else}
+        {#if line.why === 'hidden'}
+        {const r = $derived(line.rest!)}
+        <div
+          class="note line" role="row" tabindex="-1" aria-rowindex={index + 2} aria-level={explorer.tree ? line.depth + 1 : undefined} style:transform="translateY({index * ROW}px)"
+        >
+          <div class="name-cell muted" role="gridcell">
+            {#if explorer.tree}<span class="guides" style:width="calc({line.depth} * var(--step))"></span><span class="twist"></span>{/if}
+            <span class="cut">{t.hiddenItems(i18n.number(r.count), r.count === 1)}</span>
+            <button class="link" title="{t.showHidden} (Ctrl+H)" onclick={() => app.change({ showHidden: true })}>{t.showShort}</button>
+          </div>
+          <div class="size muted" role="gridcell">
+            <span class="part">{#if r.share}<span style:width="{r.share * 100}%"></span>{/if}</span>
+            <span class="number">{restSize(r)}</span>
+          </div>
+          <div class="files" role="gridcell">{r.files === null ? '–' : i18n.number(r.files)}</div>
+          <div class="modified" role="gridcell"></div>
+        </div>
+        {:else}
         <div
           class="note" role="row" tabindex="-1" aria-rowindex={index + 2} aria-level={line.depth + 1} style:transform="translateY({index * ROW}px)"
           onpointerdown={(p) => !(p.target as HTMLElement).closest('button') && explorer.selectOnly(line.path)}
@@ -262,7 +287,7 @@
           <div class="name-cell muted" role="gridcell">
             <span class="guides" style:width="calc({line.depth} * var(--step))"></span><span class="twist"></span>
             {#if line.why === 'reading'}<span>{t.treeReading}</span>
-            {:else if line.why === 'empty'}<span class="cut">{explorer.entriesOf(line.path).length ? t.emptyHidden(explorer.entriesOf(line.path).length) : t.treeEmpty}</span>
+            {:else if line.why === 'empty'}<span class="cut">{line.rest ? t.emptyHidden(line.rest.count, line.rest.size === null ? undefined : restSize(line.rest)) : t.treeEmpty}</span>
             {:else}
               <Icon name="warning" size={14} />
               <span class="cut" title={line.why.detail}>{t.errors[line.why.code]}</span>
@@ -270,6 +295,7 @@
             {/if}
           </div>
         </div>
+        {/if}
       {/if}
     {/each}
   </div>
@@ -295,6 +321,7 @@
   .message + .rows { min-height: 0; }
   .row { position: absolute; inset: 0 0 auto; border: 1px solid transparent; }
   .note { position: absolute; inset: 0 0 auto; display: flex; align-items: center; height: 28px; padding-right: 12px; border: 1px solid transparent; }
+  .note.line { display: grid; padding-right: 0; }
   .note .link { flex: none; }
   .note .name-cell :global(svg) { color: var(--danger); }
   .guides { flex: none; align-self: stretch; margin: -1px -8px -1px 0; background: repeating-linear-gradient(90deg, transparent 0 7px, var(--line) 7px 8px, transparent 8px var(--step)); }
