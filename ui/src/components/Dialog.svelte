@@ -2,10 +2,12 @@
   import type { Snippet } from 'svelte';
   import { app } from '../lib/state/app.svelte';
 
-  let { title, children, actions, onsubmit, width = 460, flush = false }: {
+  let { title, children, actions, onsubmit, width = 460, flush = false, locked = false }: {
     title: string; children: Snippet; actions: Snippet; onsubmit?: () => void; width?: number;
     /** The content reaches the edges and scrolls by itself. */
     flush?: boolean;
+    /** Escape does not close: something must not be left alone. */
+    locked?: boolean;
   } = $props();
   const id = $props.id();
 
@@ -26,7 +28,7 @@
   aria-labelledby={id}
   oncancel={(e) => {
     e.preventDefault();
-    app.close();
+    if (!locked) app.close();
   }}
 >
   <form

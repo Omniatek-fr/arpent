@@ -32,6 +32,7 @@ pub enum How {
     /// Arpent replaces itself and starts again.
     Direct,
     /// Same, after the password of an administrator: the system package.
+    #[cfg_attr(windows, allow(dead_code))]
     Password,
     /// Only from the download page.
     Page,
@@ -75,6 +76,8 @@ pub struct Updates {
     file: PathBuf,
     memory: Mutex<Memory>,
     found: Mutex<Option<Update>>,
+    /// Verified package of a version whose installation failed: a new attempt starts there.
+    package: Mutex<Option<(String, Vec<u8>)>>,
     installing: AtomicBool,
     cancel: Notify,
 }
@@ -92,6 +95,7 @@ impl Updates {
             file,
             memory: Mutex::new(memory),
             found: Mutex::default(),
+            package: Mutex::default(),
             installing: AtomicBool::new(false),
             cancel: Notify::new(),
         }
@@ -112,11 +116,10 @@ impl Updates {
             return Ok(None);
         }
         // Windows: called just before the installer starts and this process ends.
-        let (handle, closing) = (app.clone(), core.clone());
-        let ready = move || {
-            closing.close();
-            handle.cleanup_before_exit();
-        };
+        // Not `cleanup_before_exit`, which hides the window: if the installer cannot start, the
+        // user has to see why.
+        let closing = core.clone();
+        let ready = move || closing.close();
         let updater = app.updater_builder().timeout(Duration::from_secs(20)).on_before_exit(ready);
         let updater = updater.build().map_err(explain)?;
         let found = updater.check().await.map_err(explain)?;
@@ -154,6 +157,45 @@ impl Updates {
         }
         nothing_running(core)?;
 
+        let kept = lock(&self.package).take().filter(|(version, _)| *version == update.version);
+        let package = match kept {
+            Some((_, package)) => {
+                let size = package.len() as u64;
+                let _ = app.emit("update", Download { done: size, total: Some(size) });
+                package
+            }
+            None => self.download(app, &update).await?,
+        };
+        nothing_running(core)?;
+        let (app, core) = (app.clone(), core.clone());
+        let work = tauri::async_runtime::spawn_blocking(move || {
+            let installed = update.verify(&package).map_err(explain).and_then(|()| match how {
+                How::Password => install_package(&package),
+                _ => update.install(&package).map_err(explain),
+            });
+            if let Err(e) = installed {
+                return Err((e, update.version, package));
+            }
+            // The window accepts nothing meanwhile, but what runs is never cut.
+            while core.jobs.running() > 0 {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            core.close();
+            app.restart()
+        });
+        match work.await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err((e, version, package))) => {
+                if e.code != ErrorCode::UpdateRefused {
+                    *lock(&self.package) = Some((version, package));
+                }
+                Err(e)
+            }
+            Err(e) => Err(Error::new(ErrorCode::Io, e.to_string())),
+        }
+    }
+
+    async fn download(&self, app: &AppHandle, update: &Update) -> Result<Vec<u8>> {
         let mut done = 0;
         let mut shown = Instant::now() - Duration::from_secs(1);
         let download = update.download(
@@ -167,24 +209,10 @@ impl Updates {
             || {},
         );
         // Dropping the download stops it.
-        let package = tokio::select! {
-            package = download => package.map_err(explain)?,
-            () = self.cancel.notified() => return Err(Error::cancelled()),
-        };
-
-        nothing_running(core)?;
-        let (app, core) = (app.clone(), core.clone());
-        tauri::async_runtime::spawn_blocking(move || {
-            if how == How::Password {
-                install_package(&package)?;
-            } else {
-                update.install(&package).map_err(explain)?;
-            }
-            core.close();
-            app.restart()
-        })
-        .await
-        .unwrap_or_else(|e| Err(Error::new(ErrorCode::Io, e.to_string())))
+        tokio::select! {
+            package = download => package.map_err(explain),
+            () = self.cancel.notified() => Err(Error::cancelled()),
+        }
     }
 }
 
@@ -210,7 +238,9 @@ fn describe(update: &Update) -> UpdateInfo {
 fn explain(e: UpdaterError) -> Error {
     use UpdaterError as U;
     let code = match e {
-        U::Reqwest(_) | U::Network(_) | U::ReleaseNotFound => ErrorCode::Unreachable,
+        U::Reqwest(_) => ErrorCode::Unreachable,
+        // The server answers, but not with a version or a package.
+        U::Network(_) | U::ReleaseNotFound | U::TargetNotFound(_) | U::TargetsNotFound(_) => ErrorCode::NotFound,
         U::Minisign(_)
         | U::Base64(_)
         | U::SignatureUtf8(_)
@@ -274,7 +304,10 @@ fn install_package(package: &[u8]) -> Result<()> {
     let mut file = tempfile::Builder::new().prefix("arpent-").suffix(".deb").tempfile()?;
     file.write_all(package)?;
     file.as_file().sync_all()?;
-    let output = Command::new(PKEXEC).args([APT, "install", "--yes", "--no-remove"]).arg(file.path()).output()?;
+    let output = Command::new(PKEXEC)
+        .args([APT, "-o", "DPkg::Lock::Timeout=120", "install", "--yes", "--no-remove"])
+        .arg(file.path())
+        .output()?;
     match output.status.code() {
         Some(0) => Ok(()),
         // The user closed the window that asks for the password.

@@ -11,7 +11,12 @@
   let { update }: { update: UpdateInfo } = $props();
   const t = $derived(i18n.t);
   const notes = $derived(((i18n.lang === 'fr' && update.notesFr) || update.notes).split('\n').map((l) => l.trim()).filter(Boolean));
-  const busy = $derived(app.running.length > 0);
+  const obstacle = $derived(app.running.length ? t.updateBusy : app.questionWaits ? t.updateQuestion : null);
+  const why = $derived.by(() => {
+    if (error?.code === 'unreachable') return t.updateOffline;
+    if (error?.code === 'io') return t.updateNotInstalled;
+    return error?.code === 'notFound' ? t.updateNoInfo : undefined;
+  });
   let step = $state<'ready' | 'download' | 'install'>('ready');
   let download = $state.raw<{ done: number; total: number | null }>({ done: 0, total: null });
   let error = $state.raw<ApiError | null>(null);
@@ -28,7 +33,7 @@
   });
 
   async function submit() {
-    if (step !== 'ready' || busy) return;
+    if (step !== 'ready' || (obstacle && update.how !== 'page')) return;
     if (update.how === 'page') {
       await app.attempt(() => api.openLink('download'));
       return app.close();
@@ -51,10 +56,10 @@
   }
 </script>
 
-<Dialog title={t.updateTitle(shown(update.version))} onsubmit={submit} width={500}>
+<Dialog title={t.updateTitle(shown(update.version))} onsubmit={submit} width={500} locked={step === 'install'}>
   <p class="muted">{t.updateFrom(shown(update.current))}</p>
   {#if error}
-    <div class="refused" role="alert"><Icon name="warning" /><div><ErrorText {error} /><p>{t.updateStopped}</p></div></div>
+    <div class="refused" role="alert"><Icon name="warning" /><div><ErrorText {error} text={why} /><p>{t.updateStopped}</p></div></div>
   {/if}
   {#if notes.length}
     <h3>{t.updateNews}</h3>
@@ -65,7 +70,7 @@
   {/if}
   {#if step === 'ready'}
     <p>{update.how === 'page' ? t.updatePage : update.how === 'password' ? t.updatePassword : t.updateDirect}</p>
-    {#if busy && update.how !== 'page'}<div class="warn"><Icon name="warning" /><p>{t.updateBusy}</p></div>{/if}
+    {#if obstacle && update.how !== 'page'}<div class="warn"><Icon name="warning" /><p>{obstacle}</p></div>{/if}
   {:else}
     <div class="progress" role="status">
       <span>{step === 'install' ? t.updateInstalling : t.updateDownloading}</span>
@@ -76,7 +81,7 @@
   {#snippet actions()}
     {#if error}<button type="button" class="btn" onclick={() => app.attempt(() => api.openLink('download'))}>{t.updateOpenPage}</button>{/if}
     <button type="button" class="btn" disabled={step === 'install'} onclick={later}>{step === 'download' ? t.cancel : t.updateLater}</button>
-    <button class="btn primary" data-first disabled={step !== 'ready' || (busy && update.how !== 'page')}>{update.how === 'page' ? t.updateOpenPage : t.updateInstall}</button>
+    <button class="btn primary" data-first disabled={step !== 'ready' || (!!obstacle && update.how !== 'page')}>{update.how === 'page' ? t.updateOpenPage : t.updateInstall}</button>
   {/snippet}
 </Dialog>
 

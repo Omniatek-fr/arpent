@@ -113,11 +113,13 @@
     try {
       const update = await api.checkUpdate(true);
       if (!update) checked = t.updateNone;
-      else if (app.dialog === mine) app.open({ kind: 'update', update });
-      app.update = null;
+      const here = app.dialog === mine;
+      if (update && here) app.open({ kind: 'update', update });
+      // Closed meanwhile: the message in the window gives the answer.
+      app.update = here ? null : update;
     } catch (e) {
       const { code } = toApiError(e);
-      checked = code === 'unreachable' ? t.updateOffline : t.errors[code];
+      checked = code === 'unreachable' ? t.updateOffline : code === 'notFound' ? t.updateNoInfo : t.errors[code];
     }
     checking = false;
   }

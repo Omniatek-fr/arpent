@@ -40,8 +40,6 @@ jobs:
           - { os: ubuntu-22.04, bundles: "deb,appimage" }
           - { os: windows-2025, bundles: nsis }
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -55,14 +53,7 @@ jobs:
       - run: cargo tauri build --bundles ${{ matrix.bundles }} -- --locked
         working-directory: crates/app
       - shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          # Files that people may already have downloaded never change.
-          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
-            echo "$GITHUB_REF_NAME is published: its files stay as they are"
-            exit 0
-          fi
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Arpent $GITHUB_REF_NAME" --generate-notes || true
-          find target/release/bundle -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) -print0 |
-            xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
+          # The packages of a release are signed by hand: this job only proves that they can be
+          # built, and never touches the files of a release.
+          find target/release/bundle -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) -exec ls -l {} +

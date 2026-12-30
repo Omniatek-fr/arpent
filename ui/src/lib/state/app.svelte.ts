@@ -52,6 +52,8 @@ class App {
   hold = $state(false);
   dialog = $derived<Dialog | null>(this.#dialog ?? (this.hold ? null : (this.#questions[0] ?? null)));
   questionsLeft = $derived(this.#questions.length - 1);
+  /** An archive waits for an answer behind the open dialog. */
+  questionWaits = $derived(this.#questions.length > 0);
   /** For an archive job, the job that deletes its source; 0 until its number is known. */
   sourceJobs = $state.raw<Record<number, number>>({});
 
