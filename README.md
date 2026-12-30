@@ -17,6 +17,7 @@ Arpent is a desktop application for Linux and Windows. An *arpent* is an old Fre
 - **Shows what takes the space**: each folder drawn as a cabinet, where a shelf is as thick as its content is big, the largest files, a breakdown by type. Browse folders one by one, or open them in place as a tree. The last scan is kept, even when the server is off.
 - **Manages files** between any two places: copy, move, rename, delete, new folder.
 - **Turns a folder into an archive**, on the same disk: ZIP or 7z. Arpent reads the archive back, compares it with the folder, then asks whether to delete the source.
+- **Finds duplicate files**, inside a folder, a disk or several disks, and shows the folders that have files in common. The copies you choose are set aside in a folder of the same disk: put them all back, or empty it to free the space. At least one copy always stays, and it is compared in full before anything is deleted.
 
 ![A folder as a cabinet, beside the tree](docs/screenshots/cabinet.png)
 
@@ -94,6 +95,7 @@ Arpent est une application de bureau pour Linux et Windows. L'arpent est une anc
 - **Ce qui prend la place** : chaque dossier dessiné comme une armoire, où une étagère est aussi épaisse que son contenu est gros, plus gros fichiers, répartition par type. Les dossiers se parcourent un par un ou se déplient en arborescence. La dernière analyse reste disponible, même serveur éteint.
 - **Gestion des fichiers** entre deux lieux quelconques : copier, déplacer, renommer, supprimer, créer un dossier.
 - **Un dossier devient une archive**, sur le même disque : ZIP ou 7z. Arpent relit l'archive, la compare au dossier, puis demande s'il faut supprimer la source.
+- **Recherche des doublons**, dans un dossier, un disque ou plusieurs disques, avec les dossiers qui ont des fichiers en commun. Les copies choisies sont mises de côté dans un dossier du même disque : vous pouvez tout remettre, ou vider ce dossier pour libérer la place. Il reste toujours au moins un exemplaire, et il est comparé en entier avant toute suppression.
 
 ![Un dossier en armoire, à côté de l'arborescence](docs/screenshots/cabinet-fr.png)
 

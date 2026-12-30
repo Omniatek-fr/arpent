@@ -187,7 +187,8 @@ class Explorer {
     } catch (e) {
       if (request !== this.#request) return;
       const error = toApiError(e);
-      if (again && error.code === 'notFound' && path) {
+      // From another screen, the folder is no longer the current one: nothing to replace.
+      if (again && error.code === 'notFound' && path && app.view.screen === 'explorer') {
         app.replace({ screen: 'explorer', location, path: parentOf(path) });
         return;
       }
@@ -435,4 +436,4 @@ function sorted(entries: Entry[], key: SortKey, down: boolean): Entry[] {
 }
 
 export const explorer = new Explorer();
-app.afterJob = () => explorer.refresh();
+app.afterJob.push(() => explorer.refresh());

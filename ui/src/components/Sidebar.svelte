@@ -7,6 +7,8 @@
   import { openLocation } from '../lib/state/actions.svelte';
   import { app } from '../lib/state/app.svelte';
   import { drag } from '../lib/state/drag.svelte';
+  import { locationMenu } from '../lib/state/duplicates.svelte';
+  import { withMenu } from '../lib/state/menu.svelte';
   import Gauge from './Gauge.svelte';
   import Icon from './Icon.svelte';
 
@@ -33,6 +35,7 @@
     <button
       class={['item leaf', { drop: drag.over(l.id), off }]} data-drop={l.id}
       aria-current={current === l.id ? 'page' : undefined} title="{shown(l.label)}, {l.address}" onclick={() => openLocation(l.id)}
+      {@attach withMenu(() => locationMenu(l))}
     >
       <Icon name={l.kind === 'removable' ? 'usb' : l.kind === 'fixed' ? 'disk' : 'share'} />
       {#if open}
@@ -61,6 +64,9 @@
   <div class="tree">
     <button class="item" aria-current={app.view.screen === 'storage' ? 'page' : undefined} title={t.storage} onclick={() => app.go({ screen: 'storage' })}>
       <Icon name="storage" />{#if open}<span>{t.storage}</span>{/if}
+    </button>
+    <button class="item" aria-current={app.view.screen === 'duplicates' ? 'page' : undefined} title={t.dup.title} onclick={() => app.go({ screen: 'duplicates' })}>
+      <Icon name="duplicates" />{#if open}<span>{t.dup.title}</span>{/if}
     </button>
 
     {#if open}<h2>{t.thisComputer}</h2>{:else}<hr />{/if}

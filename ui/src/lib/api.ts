@@ -153,7 +153,8 @@ export interface DuplicateResults {
   /** Changes with each search and after files were set aside. A call with an older value fails
    * with `notFound`: ask for the results again. */
   search: number;
-  /** Its job: progress, error, and in `report` the files that could not be read. */
+  /** Its job: progress, error, and in `report` the `files` and `excess` below, with the files that
+   * could not be read. */
   job: number;
   state: 'running' | 'complete' | 'stopped';
   groups: number; files: number;
