@@ -21,6 +21,8 @@ Arpent is a desktop application for Linux and Windows. An *arpent* is an old Fre
 
 ![A folder as a cabinet, beside the tree](docs/screenshots/cabinet.png)
 
+![Two folders with files in common: choose the one to keep](docs/screenshots/duplicates.png)
+
 ## How your files are protected
 
 - Nothing is replaced without a choice: skip, keep both, or replace.
@@ -98,6 +100,8 @@ Arpent est une application de bureau pour Linux et Windows. L'arpent est une anc
 - **Recherche des doublons**, dans un dossier, un disque ou plusieurs disques, avec les dossiers qui ont des fichiers en commun. Les copies choisies sont mises de côté dans un dossier du même disque : vous pouvez tout remettre, ou vider ce dossier pour libérer la place. Il reste toujours au moins un exemplaire, et il est comparé en entier avant toute suppression.
 
 ![Un dossier en armoire, à côté de l'arborescence](docs/screenshots/cabinet-fr.png)
+
+![Deux dossiers avec des fichiers en commun : choisissez celui à garder](docs/screenshots/duplicates-fr.png)
 
 ### Protection des fichiers
 
